@@ -1,0 +1,18 @@
+# PGM 初始定位
+# 设置启动定位的积帧数、搜索角度步长、匹配质量和多解判定。
+
+rm071_pgm_initial_pose:
+  ros__parameters:
+    required_messages: 30
+    wait_timeout_sec: 15.0
+    retry_on_failure: true
+    retry_delay_sec: 3.0
+    yaw_step_deg: 3.0
+    min_vertical_cells: 180
+    min_within_20_ratio: 0.75
+    max_median_distance: 0.10
+    reject_ambiguous: true
+    ambiguity_within_ratio_margin: 0.015
+    ambiguity_median_margin: 0.015
+    ambiguity_translation_separation: 0.50
+    ambiguity_yaw_separation_deg: 12.0

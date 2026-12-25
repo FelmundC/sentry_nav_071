@@ -1,0 +1,43 @@
+# 底盘速度输出
+# 设置速度坐标变换、全向或仅前进模式、速度话题，以及速度平滑器的限速和加减速。
+
+fake_vel_transform:
+  ros__parameters:
+    use_sim_time: False
+    odom_topic: "odometry"
+    robot_base_frame: "gimbal_yaw"
+    fake_robot_base_frame: "gimbal_yaw_fake"
+    input_cmd_vel_topic: "cmd_vel_nav2_result"
+    output_cmd_vel_topic: "cmd_vel"
+    cmd_spin_topic: "cmd_spin"
+    init_spin_speed: 0.0
+    forward_only_enabled: false
+    forward_heading_kp: 1.0
+    forward_heading_deadband_rad: 0.08
+    forward_heading_correction_enter_rad: 0.16
+    # Turn in place before translating; hysteresis prevents state chatter.
+    forward_rotate_enter_angle_rad: 0.50
+    forward_rotate_exit_angle_rad: 0.28
+    forward_max_angular_speed: 0.4
+    forward_max_angular_accel: 0.6
+    forward_max_angular_decel: 0.9
+    forward_max_linear_accel: 0.8
+    forward_max_linear_decel: 1.2
+    forward_min_command_speed: 0.02
+    forward_min_linear_speed: 0.3
+    forward_min_angular_speed: 0.1
+
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: False
+    smoothing_frequency: 20.0
+    scale_velocities: True
+    feedback: "OPEN_LOOP"
+    max_velocity: [1.5, 1.5, 3.0]
+    min_velocity: [-1.5, -1.5, -3.0]
+    max_accel: [0.8, 0.8, 0.6]
+    max_decel: [-1.2, -1.2, -0.9]
+    odom_topic: "odometry"
+    odom_duration: 0.1
+    deadband_velocity: [0.0, 0.0, 0.0]
+    velocity_timeout: 1.0

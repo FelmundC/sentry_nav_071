@@ -13,6 +13,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "src/pb2025_sentry_nav"
 NAV = BASE / "pb2025_nav_bringup"
+sys.path.insert(0, str(NAV / "tools"))
+from compose_nav_params import compose
 sys.path.insert(0, str(BASE / "pb2025_sentry_nav/scripts"))
 from rm071_command_nav import CommandRouter, load_targets
 
@@ -125,7 +127,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(load_targets(config, p)["0"], (-1, 4))
 
     def test_consistent_footprints_and_behavior_tree(self):
-        params = yaml.safe_load((NAV / "config/reality/nav2_params.yaml").read_text(encoding="utf-8"))
+        params = yaml.safe_load(compose(NAV / "config/reality/params"))
         control = params["controller_server"]["ros__parameters"]
         planner = params["planner_server"]["ros__parameters"]["GridBased"]
         local = control["FollowPath"]

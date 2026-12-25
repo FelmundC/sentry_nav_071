@@ -617,7 +617,7 @@ SENTRY_AUTO_EXPLORE=False ./start_mapping.sh
 | `use_rviz` | `True` | 显示 RViz |
 | `use_composition` | `True` | 使用 ROS 组件容器；排查独立节点时可设 `False` |
 | `use_respawn` | `False` | 非组件模式下支持的节点是否异常重启 |
-| `params_file` | `config/reality/nav2_params.yaml` 的安装路径 | 自定义整套运行参数 |
+| `params_file` | 构建生成的 `config/reality/nav2_params.yaml` 安装路径 | 用一份完整的 ROS 2 参数文件替换默认配置，不能只传单个分文件 |
 | `enable_pgm_initial_pose` | `True` | 实车导航启动二维地图初始位姿辅助程序 |
 | `enable_auto_explore` | `False` | 建图自主探索开关，当前保持关闭 |
 | `mapping_bringup_delay_sec` | `3.0` | 建图处理链在雷达驱动之后的启动延时 |
@@ -637,9 +637,48 @@ ros2 launch pb2025_nav_bringup map_simulation_launch.py --show-args
 
 建图和导航脚本管理地图、模式和目标表。直接使用 `ros2 launch` 时需显式传入 `enable_command_nav:=True target_config:=/绝对路径/navigation_targets.yaml` 才会启用编号监听。仿真脚本只接受 `use_rviz:=True/False`，其余参数使用环境变量或修改仿真配置。
 
-### 13.3 车体、窄通道和速度
+### 13.3 参数文件索引
 
-除编号表和第 6 节雷达外参外，主要参数均在 [nav2_params.yaml](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml)。下表省略 `ros__parameters`。局部和全局代价地图各有一份配置，应同步修改。修改后按第 5 节重新编译、加载环境并重启。仿真沿用同一配置，[仿真覆盖文件](src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml) 单独设置模拟扫描和速度话题。
+在 [config/reality/params/](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/) 按功能修改参数。每个文件开头都写明用途。建图、实车导航和仿真共用这套基础配置。
+
+| 文件 | 主要用途 | ROS 节点 |
+| --- | --- | --- |
+| [`lidar_odometry.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/lidar_odometry.yaml) | 雷达与里程计 | `livox_ros_driver2`、`point_lio`、`loam_interface`、`sensor_scan_generation` |
+| [`terrain.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/terrain.yaml) | 地形与障碍提取 | `terrain_analysis`、`terrain_analysis_ext` |
+| [`mapping.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/mapping.yaml) | 二维建图与地图读写 | `pointcloud_to_laserscan`、`slam_toolbox`、`map_server`、`map_saver` |
+| [`initial_pose.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/initial_pose.yaml) | PGM 初始定位 | `rm071_pgm_initial_pose` |
+| [`gicp.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/gicp.yaml) | 三维点云重定位 | `small_gicp_relocalization` |
+| [`costmaps.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/costmaps.yaml) | 局部与全局代价地图 | `local_costmap`、`global_costmap` |
+| [`planner.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/planner.yaml) | 全局路径规划与路径平滑 | `planner_server`、`smoother_server` |
+| [`controller.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/controller.yaml) | 局部跟踪与到点判断 | `controller_server` |
+| [`velocity.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/velocity.yaml) | 底盘速度输出 | `fake_vel_transform`、`velocity_smoother` |
+| [`behaviors.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/behaviors.yaml) | 导航行为与恢复 | `bt_navigator`、`behavior_server`、`waypoint_follower` |
+| [`teleop.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/teleop.yaml) | 手柄遥控 | `pb_teleop_twist_joy_node` |
+
+**改完参数后**，已完成第 5 节首次编译的工作区只需重新编译启动包。即使用了 `--symlink-install`，也要执行这一步并重启对应的导航或建图进程。
+
+```bash
+cd ~/sentry_nav_071
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+colcon build --base-paths src --packages-select pb2025_nav_bringup --symlink-install
+source install/setup.bash
+# 查看本次编译生成的完整配置
+less "$(ros2 pkg prefix --share pb2025_nav_bringup)/config/reality/nav2_params.yaml"
+```
+
+构建时，[合并脚本](src/pb2025_sentry_nav/pb2025_nav_bringup/tools/compose_nav_params.py) 按文件名字母顺序读取该目录下的 `*.yaml`。每个顶层节点完整放在一个文件中，重名会报出冲突文件。新增或删除文件后重新编译即可。旧路径 `config/reality/nav2_params.yaml` 只用于安装后的兼容入口，直接修改生成文件会在下次构建时被覆盖。
+
+以下配置独立加载，不会合并进基础参数。
+
+- [目标编号](config/navigation_targets.yaml) 对应下位机的目标命令，见第 9 节。
+- [仿真覆盖](src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml) 只在仿真时覆盖模拟扫描、代价地图观测源和速度话题。
+- [自主探索](src/pb2025_sentry_nav/pb2025_nav_bringup/config/common/explore_params.yaml) 用于可选的探索模式。
+- [机器人模型](src/pb2025_robot_description/params/robot_description.yaml) 设置关节和坐标变换的发布频率。雷达外参见第 6 节。
+
+### 13.4 车体、窄通道和速度
+
+车体尺寸与膨胀层改 `costmaps.yaml` 里的局部和全局两处。每侧净距 `clearance` 同步改 `planner.yaml` 和 `controller.yaml`。平移限速同步改 `controller.yaml` 和 `velocity.yaml`。下表省略 `ros__parameters`。
 
 | 位置与参数 | 默认值 | 什么时候改 |
 | --- | --- | --- |
@@ -668,9 +707,9 @@ ros2 launch pb2025_nav_bringup map_simulation_launch.py --show-args
 
 全局 A* 同时搜索格心和格线。5 cm 原图上按 2.5 cm 间距找车心，墙仍按原始占用格的边界计算。253 禁止车心进入，254、255 和地图外均不可通过。低于 253 的膨胀成本只影响偏好，允许两侧软膨胀带重叠。禁斜穿墙角，不挪动终点，不复用已失效路线。局部控制按圆形车体沿当前速度和前视方向的扫掠范围检查，并按可用距离限制速度。若实测误差超过剩余空间，先调整建图、定位或车速，不应虚填更小车体。
 
-### 13.4 重定位、点云和启动参数
+### 13.5 重定位、点云和启动参数
 
-| `nav2_params.yaml` 中的节点 | 当前设置与调法 |
+| 第 13.3 节分文件中的节点 | 当前设置与调法 |
 | --- | --- |
 | `rm071_pgm_initial_pose` | 默认收集 `required_messages=30` 帧，`wait_timeout_sec=15.0`。失败后 `retry_on_failure=true`，间隔 `retry_delay_sec=3.0` 秒重新收集。`yaw_step_deg=3.0` 越小搜索越细、越慢 |
 | 二维匹配质量 | `min_vertical_cells=180`，`min_within_20_ratio=0.75`，`max_median_distance=0.10 m`。同一张图复用近邻索引，每轮角度搜索共享地图 FFT，最后用保留约 80% 近邻的二维 ICP 精调 |
@@ -776,7 +815,7 @@ journalctl -k -n 50 --no-pager
 | `tools/mapping_session.py` | 管理建图子进程、转发正常停止信号、等待保存 |
 | `tools/map_manifest.py` | 校验、登记和选择成套地图 |
 | `src/pb2025_sentry_nav/pb2025_nav_bringup/launch/` | 实车与仿真启动文件 |
-| `src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml` | 实车建图、重定位、导航参数 |
+| `src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/` | 建图、重定位和导航的参数源文件，见第 13.3 节 |
 | `src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml` | 仿真覆盖参数 |
 | `src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/` | 地图记录、编号任务、串口桥、初始位姿等辅助程序 |
 | `src/pb2025_sentry_nav/small_gicp_relocalization/` | 修改后的重定位程序 |
@@ -785,7 +824,9 @@ journalctl -k -n 50 --no-pager
 | `src/pb2025_robot_description/` | 机器人与雷达安装模型 |
 | `tests/` | 不依赖运行中的机器人节点的回归检查 |
 
-### 15.2 离线回归测试
+### 15.2 编译验证与离线回归测试
+
+推送到 `main` 后，[GitHub Actions](https://github.com/zzzAI999/sentry_nav_071/actions/workflows/humble.yml) 自动在 Ubuntu 22.04 和 ROS 2 Humble 上执行全工作区编译，也可以在 Actions 页手动运行。工作流核对参数安装结果，调用 ROS 2 解析参数、读取实车与仿真启动参数，并运行以下 Python 和 C++ 测试。检查不依赖实车或现场地图。
 
 在已安装 NumPy、SciPy、OpenCV、PyYAML 的环境中运行：
 

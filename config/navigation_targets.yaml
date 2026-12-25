@@ -1,5 +1,5 @@
-# One decimal command per line. All [x, y] coordinates use map metres.
-# -1 is reserved for cancel/idle. A command never schedules the next one.
+# 下位机目标编号表。每行接收一个十进制编号，坐标使用 map 坐标系，单位为米。
+# -1 取消当前目标并待机。到点后等待下一条命令。
 targets:
   0: mapping_start
   1: map_center

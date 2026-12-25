@@ -17,6 +17,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SIM = ROOT / "src/nav2_loopback_sim/nav2_loopback_sim"
 BRINGUP = ROOT / "src/pb2025_sentry_nav/pb2025_nav_bringup"
+sys.path.insert(0, str(BRINGUP / "tools"))
+from compose_nav_params import compose
 
 
 def vector():
@@ -180,7 +182,7 @@ class SimulationTest(unittest.TestCase):
         self.assertEqual([item.data for item in sent], [False, False, True])
 
     def test_simulation_configuration_keeps_real_geometry_and_isolates_velocity(self):
-        real = yaml.safe_load((BRINGUP / "config/reality/nav2_params.yaml").read_text(encoding="utf-8"))
+        real = yaml.safe_load(compose(BRINGUP / "config/reality/params"))
         overlay = yaml.safe_load((BRINGUP / "config/simulation/nav2_overlay.yaml").read_text(encoding="utf-8"))
         self.assertEqual(overlay["fake_vel_transform"]["ros__parameters"]["output_cmd_vel_topic"], "sim/cmd_vel")
         for key in ("local_costmap", "global_costmap"):

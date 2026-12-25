@@ -1,3 +1,4 @@
+# pb_nav2_plugins 的 Git 提交前检查与格式化规则，不参与 ROS 运行。
 # To use:
 #
 #     pre-commit run -a

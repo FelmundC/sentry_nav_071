@@ -1,3 +1,4 @@
+# explore_lite 独立示例。使用全局代价地图探索边界，哨兵建图的探索参数见 bringup 的 explore_params.yaml。
 explore_node:
   ros__parameters:
     robot_base_frame: base_link

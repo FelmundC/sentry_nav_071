@@ -1,3 +1,4 @@
+# 机器人模型发布参数。设置关节状态来源、关节更新频率和机器人坐标变换发布频率。
 joint_state_publisher:
   ros__parameters:
     use_sim_time: false

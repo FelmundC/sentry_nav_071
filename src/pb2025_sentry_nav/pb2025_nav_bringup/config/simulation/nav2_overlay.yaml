@@ -1,4 +1,4 @@
-# Applied after config/reality/nav2_params.yaml only by the simulation launch.
+# 仅供地图仿真使用。在实车基础参数之后加载，设置模拟扫描、仿真速度话题和代价地图观测源。
 loopback_simulator:
   ros__parameters:
     update_duration: 0.02

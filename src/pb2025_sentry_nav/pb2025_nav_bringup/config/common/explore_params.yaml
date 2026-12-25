@@ -1,7 +1,8 @@
+# 可选的自主探索参数。设置探索坐标系、地图话题、边界选择和规划频率，默认建图不启用探索。
 /**:
   ros__parameters:
     # Explore queries the same virtual base frame that Nav2 controls.
-    # SLAM, LiDAR projection and odometry still keep base_footprint in nav2_params.yaml.
+    # SLAM, LiDAR projection and odometry still keep base_footprint in mapping.yaml and lidar_odometry.yaml.
     robot_base_frame: gimbal_yaw_fake
 
     # Use raw SLAM map to detect unknown frontiers.

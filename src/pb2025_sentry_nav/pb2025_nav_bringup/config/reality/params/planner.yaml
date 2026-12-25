@@ -1,0 +1,22 @@
+# 全局路径规划与路径平滑
+# 设置 GridBased 的通行净距 clearance、代价权重和路径平滑器。净距与 controller.yaml 保持一致。
+
+planner_server:
+  ros__parameters:
+    use_sim_time: False
+    expected_planner_frequency: 10.0
+    planner_plugins: ["GridBased"]
+    GridBased:
+      plugin: "pb_nav2_plugins::InflationEscapePlanner"
+      clearance: 0.02
+      cost_weight: 3.0
+
+smoother_server:
+  ros__parameters:
+    use_sim_time: False
+    smoother_plugins: ["simple_smoother"]
+    simple_smoother:
+      plugin: "nav2_smoother::SimpleSmoother"
+      tolerance: 1.0e-10
+      max_its: 1000
+      do_refinement: True

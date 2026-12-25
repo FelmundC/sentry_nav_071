@@ -1,3 +1,4 @@
+# explore_lite 独立示例。使用 map 话题探索地图边界，哨兵建图的探索参数见 bringup 的 explore_params.yaml。
 /**:
   ros__parameters:
     robot_base_frame: base_link
