@@ -84,12 +84,12 @@ sudo apt install -y git
 
 ```bash
 cd ~
-git clone --branch codex/sentry-command-navigation https://github.com/zzzAI999/sentry_nav_071.git
+git clone https://github.com/zzzAI999/sentry_nav_071.git
 cd ~/sentry_nav_071
 git branch --show-current
 ```
 
-本文对应 `codex/sentry-command-navigation` 分支。下文统一使用 `~/sentry_nav_071`，若克隆到了其他位置，替换相应路径。
+本文对应 `main` 分支。下文统一使用 `~/sentry_nav_071`，若克隆到了其他位置，替换相应路径。
 
 仓库已经包含 `small_gicp/` 源码和 Livox SDK 头文件、动态库，不需要再次克隆这两个依赖，也不需要执行子模块下载。建图产生的 PGM、YAML 和 PCD 不随代码仓库分发。
 
