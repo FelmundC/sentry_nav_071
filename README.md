@@ -824,9 +824,7 @@ journalctl -k -n 50 --no-pager
 | `src/pb2025_robot_description/` | 机器人与雷达安装模型 |
 | `tests/` | 不依赖运行中的机器人节点的回归检查 |
 
-### 15.2 编译验证与离线回归测试
-
-推送到 `main` 后，[GitHub Actions](https://github.com/zzzAI999/sentry_nav_071/actions/workflows/humble.yml) 自动在 Ubuntu 22.04 和 ROS 2 Humble 上执行全工作区编译，也可以在 Actions 页手动运行。工作流核对参数安装结果，调用 ROS 2 解析参数、读取实车与仿真启动参数，并运行以下 Python 和 C++ 测试。检查不依赖实车或现场地图。
+### 15.2 离线回归测试
 
 在已安装 NumPy、SciPy、OpenCV、PyYAML 的环境中运行：
 
