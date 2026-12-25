@@ -109,13 +109,13 @@ void IntensityVoxelLayer::updateBounds(
   // reset maps each iteration
   resetMaps();
 
+  // Include the previous observations so their cleared cells reach the master map.
+  useExtraBounds(min_x, min_y, max_x, max_y);
+
   // if not enabled, stop here
   if (!enabled_) {
     return;
   }
-
-  // get the maximum sized window required to operate
-  useExtraBounds(min_x, min_y, max_x, max_y);
 
   // get the marking observations
   bool current = true;
@@ -182,6 +182,7 @@ void IntensityVoxelLayer::updateBounds(
 
         costmap_[index] = LETHAL_OBSTACLE;
         touch(static_cast<double>(px), static_cast<double>(py), min_x, min_y, max_x, max_y);
+        addExtraBounds(px - resolution_, py - resolution_, px + resolution_, py + resolution_);
       }
     }
   }

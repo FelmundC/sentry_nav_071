@@ -23,6 +23,8 @@
 #include "pcl_conversions/pcl_conversions.h"
 #include "small_gicp/pcl/pcl_registration.hpp"
 #include "small_gicp/util/downsampling_omp.hpp"
+#include "small_gicp/util/normal_estimation_omp.hpp"
+#include "small_gicp_relocalization/occupancy_search.hpp"
 #include "tf2_eigen/tf2_eigen.hpp"
 
 namespace small_gicp_relocalization
@@ -258,23 +260,22 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   // Downsample points and convert them into pcl::PointCloud<pcl::PointCovariance>
   target_ = small_gicp::voxelgrid_sampling_omp<
     pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
-    *global_map_, global_leaf_size_);
+    *global_map_, global_leaf_size_, num_threads_);
 
-  // Estimate covariances of points
-  small_gicp::estimate_covariances_omp(*target_, num_neighbors_, num_threads_);
-
-  // Create KdTree for target
+  // Covariance estimation and registration share the same map indices.
   target_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
     target_, small_gicp::KdTreeBuilderOMP(num_threads_));
+  small_gicp::estimate_covariances_omp(*target_, *target_tree_, num_neighbors_, num_threads_);
 
   if (coarse_relocalization_enabled_) {
     coarse_target_ = small_gicp::voxelgrid_sampling_omp<
       pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
-      *global_map_, coarse_leaf_size_);
-    small_gicp::estimate_covariances_omp(*coarse_target_, num_neighbors_, num_threads_);
+      *global_map_, coarse_leaf_size_, num_threads_);
     coarse_target_tree_ =
       std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
       coarse_target_, small_gicp::KdTreeBuilderOMP(num_threads_));
+    small_gicp::estimate_covariances_omp(
+      *coarse_target_, *coarse_target_tree_, num_neighbors_, num_threads_);
   }
 
   pcd_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
@@ -286,7 +287,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     std::bind(&SmallGicpRelocalizationNode::initialPoseCallback, this, std::placeholders::_1));
 
   register_timer_ = this->create_wall_timer(
-    std::chrono::milliseconds(1000),  // 1 Hz
+    std::chrono::milliseconds(this->declare_parameter<int>("registration_period_ms", 500)),
     std::bind(&SmallGicpRelocalizationNode::performRegistration, this));
 
   transform_timer_ = this->create_wall_timer(
@@ -431,40 +432,6 @@ void SmallGicpRelocalizationNode::buildGlobalSearchGrid()
     global_grid_dims_[2], resolution);
 }
 
-double SmallGicpRelocalizationNode::scoreGlobalCandidate(
-  const pcl::PointCloud<pcl::PointCovariance> & source,
-  const Eigen::Isometry3d & candidate) const
-{
-  if (!global_search_grid_ready_ || source.empty()) {
-    return 0.0;
-  }
-
-  const double resolution = std::max(
-    0.05, static_cast<double>(global_search_voxel_resolution_));
-  const size_t max_points = static_cast<size_t>(std::max(1, global_search_max_source_points_));
-  const size_t stride = std::max<size_t>(1, (source.size() + max_points - 1) / max_points);
-  size_t tested = 0;
-  size_t occupied = 0;
-  for (size_t i = 0; i < source.size(); i += stride) {
-    const auto & point = source.points[i];
-    const Eigen::Vector3d p = candidate * Eigen::Vector3d(point.x, point.y, point.z);
-    if (!p.allFinite()) {
-      continue;
-    }
-    ++tested;
-    const Eigen::Array3i index =
-      ((p - global_grid_min_) / resolution).array().floor().cast<int>();
-    if (
-      (index >= 0).all() && index[0] < global_grid_dims_[0] &&
-      index[1] < global_grid_dims_[1] && index[2] < global_grid_dims_[2] &&
-      global_occupancy_grid_[globalGridOffset(index[0], index[1], index[2])] != 0U)
-    {
-      ++occupied;
-    }
-  }
-  return tested > 0 ? static_cast<double>(occupied) / static_cast<double>(tested) : 0.0;
-}
-
 bool SmallGicpRelocalizationNode::findGlobalInitialGuesses(
   const pcl::PointCloud<pcl::PointCovariance> & source,
   std::vector<std::pair<double, Eigen::Isometry3d>> * candidates) const
@@ -486,70 +453,55 @@ bool SmallGicpRelocalizationNode::findGlobalInitialGuesses(
     0.05, static_cast<double>(global_search_z_resolution_));
   const int z_steps = static_cast<int>(std::ceil(z_range / z_resolution));
 
-  std::vector<Eigen::Isometry3d> search_poses;
-  for (
-    double x = global_map_min_.x();
-    x <= global_map_max_.x() + 0.5 * xy_resolution; x += xy_resolution)
-  {
-    for (
-      double y = global_map_min_.y();
-      y <= global_map_max_.y() + 0.5 * xy_resolution; y += xy_resolution)
+  std::array<std::vector<double>, 3> translations;
+  for (int axis = 0; axis < 2; ++axis) {
+    for (double t = global_map_min_[axis]; t <= global_map_max_[axis] + .5 * xy_resolution;
+      t += xy_resolution)
     {
-      for (int iz = -z_steps; iz <= z_steps; ++iz) {
-        const double z = previous_result_t_.translation().z() + iz * z_resolution;
-        for (int iyaw = 0; iyaw < yaw_steps; ++iyaw) {
-          const double yaw = -kPi + iyaw * yaw_resolution;
-          Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
-          pose.translation() << x, y, z;
-          pose.linear() = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
-          search_poses.push_back(pose);
-        }
-      }
+      translations[axis].push_back(t);
     }
   }
-
-  std::vector<double> scores(search_poses.size(), 0.0);
-#pragma omp parallel for num_threads(num_threads_) schedule(static)
-  for (long i = 0; i < static_cast<long>(search_poses.size()); ++i) {
-    scores[static_cast<size_t>(i)] = scoreGlobalCandidate(source, search_poses[static_cast<size_t>(i)]);
+  for (int iz = -z_steps; iz <= z_steps; ++iz) {
+    translations[2].push_back(previous_result_t_.translation().z() + iz * z_resolution);
   }
-
-  std::vector<size_t> order(search_poses.size());
-  for (size_t i = 0; i < order.size(); ++i) {
-    order[i] = i;
-  }
-  std::sort(
-    order.begin(), order.end(),
-    [&scores](size_t lhs, size_t rhs) { return scores[lhs] > scores[rhs]; });
-
-  candidates->clear();
-  const size_t max_candidates = static_cast<size_t>(std::max(1, global_search_top_candidates_));
+  const double resolution = std::max(.05, static_cast<double>(global_search_voxel_resolution_));
   const double min_score = std::clamp(
-    static_cast<double>(global_search_min_occupancy_ratio_), 0.0, 1.0);
-  for (const size_t index : order) {
-    if (scores[index] < min_score) {
-      break;
+    static_cast<double>(global_search_min_occupancy_ratio_), 0., 1.);
+  const size_t limit = static_cast<size_t>(std::max(1, global_search_max_source_points_));
+  const size_t stride = std::max<size_t>(1, (source.size() + limit - 1) / limit);
+  std::vector<std::array<double, 3>> points;
+  for (size_t i = 0; i < source.size(); i += stride) {
+    const auto & p = source.points[i];
+    if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+      points.push_back({p.x, p.y, p.z});
     }
-    const auto & pose = search_poses[index];
-    bool distinct = true;
-    for (const auto & selected : *candidates) {
-      const Eigen::Isometry3d delta = selected.second.inverse() * pose;
-      const double delta_yaw = std::abs(normalizeAngle(
-        std::atan2(delta.rotation()(1, 0), delta.rotation()(0, 0))));
-      if (
-        delta.translation().head<2>().norm() < 0.75 * xy_resolution &&
-        delta_yaw < 0.75 * yaw_resolution)
-      {
-        distinct = false;
-        break;
-      }
-    }
-    if (distinct) {
-      candidates->emplace_back(scores[index], pose);
-      if (candidates->size() >= max_candidates) {
-        break;
-      }
-    }
+  }
+  if (points.empty()) {return false;}
+
+  const std::array<double, 3> origin{
+    global_grid_min_.x(), global_grid_min_.y(), global_grid_min_.z()};
+  std::vector<std::vector<Seed>> by_yaw(yaw_steps);
+#pragma omp parallel for num_threads(num_threads_) schedule(static)
+  for (int i = 0; i < yaw_steps; ++i) {
+    by_yaw[i] = scoreYaw(
+      points, -kPi + i * yaw_resolution, translations, origin, global_grid_dims_,
+      resolution, global_occupancy_grid_, min_score);
+  }
+  std::vector<Seed> seeds;
+  for (const auto & sweep : by_yaw) {
+    seeds.insert(seeds.end(), sweep.begin(), sweep.end());
+  }
+  const auto top = std::min(seeds.size(), static_cast<size_t>(std::max(1, global_search_top_candidates_)));
+  std::partial_sort(
+    seeds.begin(), seeds.begin() + top, seeds.end(),
+    [](const Seed & a, const Seed & b) {return a.score > b.score;});
+  candidates->clear();
+  for (size_t i = 0; i < top; ++i) {
+    const auto & seed = seeds[i];
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.translation() << seed.x, seed.y, seed.z;
+    pose.linear() = Eigen::AngleAxisd(seed.yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    candidates->emplace_back(seed.score, pose);
   }
 
   if (candidates->empty()) {
@@ -561,7 +513,8 @@ bool SmallGicpRelocalizationNode::findGlobalInitialGuesses(
   RCLCPP_INFO(
     this->get_logger(),
     "Global search seeds ready. evaluated=%zu selected=%zu best_occupancy=%.3f",
-    search_poses.size(), candidates->size(), candidates->front().first);
+    translations[0].size() * translations[1].size() * translations[2].size() * yaw_steps,
+    candidates->size(), candidates->front().first);
   return true;
 }
 
@@ -629,7 +582,7 @@ void SmallGicpRelocalizationNode::performRegistration()
 
   source_ = small_gicp::voxelgrid_sampling_omp<
     pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
-    *accumulated_cloud_, registered_leaf_size_);
+    *accumulated_cloud_, registered_leaf_size_, num_threads_);
 
   if (!source_ || source_->empty()) {
     return;
@@ -646,13 +599,6 @@ void SmallGicpRelocalizationNode::performRegistration()
 
   small_gicp::estimate_covariances_omp(*source_, num_neighbors_, num_threads_);
 
-  source_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
-    source_, small_gicp::KdTreeBuilderOMP(num_threads_));
-
-  if (!source_tree_) {
-    return;
-  }
-
   Eigen::Isometry3d initial_guess = previous_result_t_;
   const bool should_run_coarse =
     coarse_relocalization_enabled_ && !trusted_initial_pose_received_ &&
@@ -661,6 +607,11 @@ void SmallGicpRelocalizationNode::performRegistration()
   const bool coarse_found = should_run_coarse && findCoarseInitialGuess(&initial_guess);
   if (should_run_coarse && !coarse_found) {
     RCLCPP_WARN(this->get_logger(), "Coarse relocalization did not find an acceptable seed.");
+    if (coarse_relocalization_pending_) {
+      accumulated_cloud_->clear();
+      has_accumulation_start_time_ = false;
+      return;
+    }
   }
 
   register_->reduction.num_threads = num_threads_;
@@ -931,7 +882,7 @@ bool SmallGicpRelocalizationNode::findCoarseInitialGuess(Eigen::Isometry3d * coa
 
   auto coarse_source = small_gicp::voxelgrid_sampling_omp<
     pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
-    *accumulated_cloud_, coarse_leaf_size_);
+    *accumulated_cloud_, coarse_leaf_size_, num_threads_);
   if (!coarse_source || coarse_source->size() < static_cast<size_t>(std::max(1, min_source_points_))) {
     return false;
   }
@@ -942,10 +893,11 @@ bool SmallGicpRelocalizationNode::findCoarseInitialGuess(Eigen::Isometry3d * coa
   coarse_register_->optimizer.max_iterations = std::max(1, coarse_max_iterations_);
 
   std::vector<std::pair<double, Eigen::Isometry3d>> candidates;
-  const bool using_global_search =
-    global_search_enabled_ && coarse_relocalization_pending_ &&
-    !trusted_initial_pose_received_ &&
-    findGlobalInitialGuesses(*coarse_source, &candidates);
+  const bool using_global_search = global_search_enabled_ && global_search_grid_ready_ &&
+    coarse_relocalization_pending_ && !trusted_initial_pose_received_;
+  if (using_global_search && !findGlobalInitialGuesses(*coarse_source, &candidates)) {
+    return false;
+  }
   if (!using_global_search) {
     const double xy_resolution = std::max(0.01, static_cast<double>(coarse_xy_resolution_));
     const double xy_radius = std::max(0.0, static_cast<double>(coarse_xy_search_radius_));

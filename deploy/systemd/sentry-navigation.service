@@ -1,0 +1,34 @@
+[Unit]
+Description=Sentry navigation using MCU commands
+Wants=network-online.target
+After=network-online.target display-manager.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=i
+Group=i
+WorkingDirectory=/home/i/sentry_nav_071
+Environment=HOME=/home/i
+Environment=ROS_DOMAIN_ID=0
+Environment=ROS_LOCALHOST_ONLY=0
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/run/user/1000/gdm/Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStartPre=/bin/bash /home/i/sentry_nav_071/tools/wait_boot_ready.sh
+ExecStart=/bin/bash /home/i/sentry_nav_071/start_navigation.sh
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStartSec=100
+TimeoutStopSec=40
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sentry-navigation
+
+[Install]
+WantedBy=multi-user.target

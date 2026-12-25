@@ -129,6 +129,38 @@ def select_map(manifest_path):
     return yaml_path, pcd_path
 
 
+def replace_bytes(path, data):
+    path = Path(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".start-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+def set_mapping_start(manifest_path, x, y):
+    if any(isinstance(value, bool) or not math.isfinite(float(value)) for value in (x, y)):
+        raise ValueError("mapping start coordinates must be finite numbers")
+    yaml_path, pcd_path = select_map(manifest_path)
+    original = yaml_path.read_bytes()
+    metadata = yaml.safe_load(original)
+    metadata["mapping_start"] = {
+        "frame_id": "map", "position": [float(x), float(y)], "source": "user_selected_mapping_start"}
+    replace_bytes(yaml_path, yaml.safe_dump(metadata, sort_keys=False).encode("utf-8"))
+    try:
+        record_map(manifest_path, yaml_path, pcd_path)
+    except BaseException:
+        replace_bytes(yaml_path, original)
+        raise
+    return yaml_path
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -138,11 +170,18 @@ def main():
     record.add_argument("--pcd", required=True)
     select = commands.add_parser("select")
     select.add_argument("--manifest", required=True)
+    start = commands.add_parser("set-start", help="record the user-verified mapping start in the selected map")
+    start.add_argument("--manifest", required=True)
+    start.add_argument("--x", required=True, type=float)
+    start.add_argument("--y", required=True, type=float)
     args = parser.parse_args()
     try:
         if args.command == "record":
             result = record_map(args.manifest, args.map, args.pcd)
             print(f"Saved and selected map: {args.map} ({result['pcd_points']} PCD points)")
+        elif args.command == "set-start":
+            path = set_mapping_start(args.manifest, args.x, args.y)
+            print(f"Mapping start saved in {path}: ({args.x}, {args.y})")
         else:
             yaml_path, pcd_path = select_map(args.manifest)
             if any("\n" in str(path) or "\r" in str(path) for path in (yaml_path, pcd_path)):

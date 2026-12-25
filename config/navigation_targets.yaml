@@ -1,0 +1,7 @@
+# One decimal command per line. All [x, y] coordinates use map metres.
+# -1 is reserved for cancel/idle. A command never schedules the next one.
+targets:
+  0: mapping_start
+  1: map_center
+  2: [7.12, 1.52]  # Old field waypoint. Check after changing maps.
+  # 3: [4.00, -0.50]

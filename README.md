@@ -2,7 +2,7 @@
 
 面向 RoboMaster 的 Livox MID-360 建图、重定位与全向底盘导航工作区，从 MiniPC 的 `nav_ws_IOT` 源码整理而来。
 
-当前使用流程是：**人工控制机器人建图，退出时保存 PGM/YAML/PCD，再使用新地图进行实车导航或 RViz 导航仿真。自主探索默认关闭。** 实车导航脚本会自动执行两个目标点：第一点进入 0.5 m 范围后切换，第二点进入 0.2 m 范围后结束任务。
+**下位机每发一个编号，只执行一个目标。** `0` 回建图起点，`1` 去地图中心，`2` 去指定坐标，`-1` 取消。串口使用文本数字加换行。改点位看 [第 9 节](#9-实车导航与编号指令)，改车体半径、窄通道、刹车和重定位看 [第 13 节](#13-参数与环境变量)。首次使用先人工建图并保存 PGM/YAML/PCD，再启动仿真或实车导航。
 
 ## 目录
 
@@ -14,7 +14,7 @@
 - [6. 雷达与底盘配置](#6-雷达与底盘配置)
 - [7. 人工控制建图](#7-人工控制建图)
 - [8. 保存地图与切换地图](#8-保存地图与切换地图)
-- [9. 实车导航与双目标任务](#9-实车导航与双目标任务)
+- [9. 实车导航与编号指令](#9-实车导航与编号指令)
 - [10. 使用现场地图进行导航仿真](#10-使用现场地图进行导航仿真)
 - [11. 单独打开或关闭 RViz](#11-单独打开或关闭-rviz)
 - [12. 停止进程与重新启动](#12-停止进程与重新启动)
@@ -31,11 +31,8 @@
 | `./start_mapping.sh --check` | 检查建图程序、Python 依赖、机器人模型和地图目录 | 否，不启动机器人节点 |
 | `./start_mapping.sh` | 启动建图和 RViz，由人工控制机器人移动 | 串口桥默认开启；不自动生成探索目标 |
 | `SENTRY_ENABLE_MCU_SERIAL=False ./start_mapping.sh` | 建图时不启动本项目的底盘串口桥，便于其他控制程序或下位机遥控 | 本项目不发送串口速度 |
-| `./start_navigation.sh x1 y1 x2 y2` | 加载最新完整地图，重定位就绪后自动执行双目标任务 | 是 |
-| `./start_navigation.sh` | 从 `config/two_point_route.yaml` 读取双目标坐标并执行 | 是，必须先填写配置 |
-| `./start_navigation_sim.sh` | 加载最新完整地图，使用 RViz 点击目标进行仿真 | 否，虚拟底盘 |
-| `./start_navigation_sim.sh x1 y1 x2 y2` | 在仿真中自动执行双目标任务 | 否 |
-| `./start_navigation_sim.sh --two-point` | 在仿真中执行配置文件中的双目标任务 | 否 |
+| `./start_navigation.sh` | 加载最新地图，监听下位机编号，定位就绪后执行请求 | 是 |
+| `./start_navigation_sim.sh` | 同一份目标表，使用 ROS 指令或 RViz 选点仿真 | 否，虚拟底盘 |
 | 三个启动脚本的 `--help` | 查看各自支持的命令格式 | 否 |
 | 启动终端按一次 `Ctrl+C` | 正常退出；建图模式还会保存地图 | 退出当前会话 |
 
@@ -87,12 +84,12 @@ sudo apt install -y git
 
 ```bash
 cd ~
-git clone https://github.com/zzzAI999/sentry_nav_071.git
+git clone --branch codex/sentry-command-navigation https://github.com/zzzAI999/sentry_nav_071.git
 cd ~/sentry_nav_071
 git branch --show-current
 ```
 
-默认分支为 `main`。下文统一使用 `~/sentry_nav_071`，若克隆到了其他位置，替换相应路径。
+本文对应 `codex/sentry-command-navigation` 分支。下文统一使用 `~/sentry_nav_071`，若克隆到了其他位置，替换相应路径。
 
 仓库已经包含 `small_gicp/` 源码和 Livox SDK 头文件、动态库，不需要再次克隆这两个依赖，也不需要执行子模块下载。建图产生的 PGM、YAML 和 PCD 不随代码仓库分发。
 
@@ -248,7 +245,7 @@ groups
 
 ```bash
 SENTRY_SERIAL_PORT=/dev/ttyUSB0 ./start_mapping.sh
-SENTRY_SERIAL_PORT=/dev/ttyUSB0 ./start_navigation.sh 1.0 2.0 4.0 2.5
+SENTRY_SERIAL_PORT=/dev/ttyUSB0 ./start_navigation.sh
 ```
 
 两个命令是不同会话的使用示例，不要同时启动；设备名和目标坐标均需替换。长期使用优先选择 `/dev/serial/by-id/` 下的稳定路径。
@@ -259,7 +256,7 @@ SENTRY_SERIAL_PORT=/dev/ttyUSB0 ./start_navigation.sh 1.0 2.0 4.0 2.5
 sudo usermod -aG dialout "$USER"
 ```
 
-退出当前登录并重新登录后生效。串口桥默认以 50 Hz 发送速度，接收 `/cmd_vel`；超过 0.5 秒没有新速度命令时发送停车速度。实测最低有效线速度和角速度补偿目前为 `0.3 m/s`、`0.1 rad/s`，因此小的非零上层指令可能在串口前被抬到最低有效值；可检查 `/mcu/cmd_vel_effective`。
+退出当前登录并重新登录后生效。串口桥默认以 50 Hz 发送速度，接收 `/cmd_vel`；超过 0.5 秒没有新速度命令时发送停车速度。建图模式保留 `0.3 m/s` 和 `0.1 rad/s` 的低速补偿。导航模式按控制器实际减速值下发，核对 `/mcu/cmd_vel_effective` 和实车低速响应。
 
 ## 7. 人工控制建图
 
@@ -273,7 +270,7 @@ cd ~/sentry_nav_071
 
 `--check` 只检查已安装的建图程序、Python 依赖、实际机器人模型展开和地图目录写入能力，不启动节点或驱动机器人。正常建图会打开 RViz、启动雷达、Point-LIO、二维 SLAM 和地图缓存，自主探索默认关闭，不自动发送探索目标。
 
-启动后先保持机器人静止，等 IMU 初始化和点云显示正常，再由人工控制机器人缓慢移动采集场地。在 RViz 中观察 `/map` 是否随移动扩展、点云是否与墙面吻合。建图时不需要填写双目标坐标。
+启动后先保持机器人静止，等 IMU 初始化和点云显示正常，再由人工控制机器人缓慢移动采集场地。在 RViz 中观察 `/map` 是否随移动扩展、点云是否与墙面吻合。建图时不需要填写目标坐标。
 
 ### 7.2 由其他程序或下位机直接遥控建图
 
@@ -356,7 +353,7 @@ export SENTRY_MAP_ROOT="$HOME/competition_maps"
 ./start_mapping.sh
 ```
 
-保存并退出后，在同一环境中执行 `./start_navigation.sh ...` 或 `./start_navigation_sim.sh`。新终端也要设置同样的 `SENTRY_MAP_ROOT`，否则会使用默认的 `~/sentry_maps`。
+保存并退出后，在同一环境中执行 `./start_navigation.sh` 或 `./start_navigation_sim.sh`。新终端也要设置同样的 `SENTRY_MAP_ROOT`，否则会使用默认的 `~/sentry_maps`。
 
 ### 8.4 手动选择一套历史地图
 
@@ -372,93 +369,81 @@ python3 tools/map_manifest.py record \
 
 成功后，下一次导航和仿真将使用这套地图。这个命令会重新校验文件并更新记录，不负责把不同来源的二维图和三维图对齐。不要仅修改 `latest.json` 中的路径或校验值；地图被改动、移动或复制后，应确认配套关系，再使用此命令重新登记。
 
-## 9. 实车导航与双目标任务
+## 9. 实车导航与编号指令
 
-### 9.1 一个命令启动导航并经过两点
+### 9.1 下位机怎么发
 
-先正常结束建图，确认地图已保存。四个数字按顺序为 `x1 y1 x2 y2`，使用 `map` 坐标系，单位为米：
+先完成第 5 节编译和第 6 节硬件配置，确认第 8 节的地图有效。在项目根目录执行 `./start_navigation.sh`。启动只加载地图、重定位和监听。等待串口打开和 `Listening for MCU commands` 日志，再发送一行十进制文本。串口打开前发出的单次命令无法补收。
 
-```bash
-cd ~/sentry_nav_071
-./start_navigation.sh 1.0 2.0 4.0 2.5
-```
+| 下位机文本 | 线上字节（十六进制） | 默认动作 | 修改方法 |
+| --- | --- | --- | --- |
+| `0\n` | `30 0A` | 回本张地图记录的建图起点 | `0: mapping_start`，也可直接填 `[x, y]` |
+| `1\n` | `31 0A` | 去 PGM 矩形的几何中心，已计入分辨率、地图原点和旋转 | `1: map_center`，场地不居中时改成实测坐标 |
+| `2\n` | `32 0A` | 去旧场地的 `(7.12, 1.52)` 米 | 修改 `2: [7.12, 1.52]` |
+| `-1\n` | `2D 31 0A` | 取消本节点的待发或在途任务，回空闲 | 固定保留，不能用作目标编号 |
 
-上述坐标只是格式示例，必须换成现场地图中的实际可通行点。一个入口完成加载最新地图、打开 RViz、启动重定位和 Nav2、等待就绪，再执行任务，不需要额外运行双目标脚本。
+协议采用 `115200 8N1`，支持 LF 和 CRLF。STM32 示例为 `HAL_UART_Transmit(&huart1, (uint8_t *)"1\n", 2, 100)`，按实际串口替换 `huart1`。`\n` 是一个换行字节。请勿把单字节 `0x01`、状态码或心跳 `0` 当作空闲消息。**0 会触发返航。** 下行速度沿用原来的 15 字节帧，依次为 `0xA5`、小端 float32 的 `vx, vy, wz`、小端 CRC16。状态由 ROS 话题发布，未新增串口回执帧。`-1` 是 Nav2 取消请求，不能替代独立急停。
 
-| 阶段 | 行为 |
-| --- | --- |
-| 等待就绪 | 等待接受有效点云配准、地图坐标对齐稳定、Nav2 激活和实时位置 TF |
-| 第一目标 | 前往 `(x1, y1)`，距离不超过 `0.5 m` 时结束第一段动作并切换 |
-| 第二目标 | 前往 `(x2, y2)`，距离不超过 `0.2 m` 时结束动作并复核位置 |
-| 任务结束 | 停在第二点附近，不循环、不返回；导航和 RViz 进程继续运行 |
+- 发送 `2` 可直接去 2 号点。途中改发 `0` 会请求取消旧任务，旧任务结束后只下发最新目标。无需经过 1 号点。
+- 定位未就绪时保留最新编号。途中丢失定位会请求取消，恢复后继续最近的请求。发送 `-1` 可清空它。
+- 到达后不会自动切点。相同编号重复发送只执行一次，包括到达或失败后。再次执行同一编号可先发 `-1` 再发该编号。未知编号和乱码行不会改变任务。
+- RViz 手动目标和下位机共用 Nav2，调试时一次只用一种目标来源。`-1` 只取消本节点持有的动作。
 
-到达范围依据 `map -> gimbal_yaw_fake` 测得的位置判定，不要求最终朝向。实际停车误差还受重定位误差、底盘制动和控制周期影响。普通单点目标默认容差为 `0.35 m`，双目标任务使用独立的 `0.20 m` 目标检查器。
+### 9.2 改坐标、加编号和补录起点
 
-### 9.2 将两个目标保存到配置文件
-
-编辑 [config/two_point_route.yaml](config/two_point_route.yaml)：
+直接修改根目录的 [config/navigation_targets.yaml](config/navigation_targets.yaml)，重启导航生效，无需重新编译。键为不加引号的非负整数，坐标用 `map` 系的米。下例末行演示新增 3 号点。
 
 ```yaml
-first: [1.0, 2.0]
-second: [4.0, 2.5]
+targets:
+  0: mapping_start
+  1: map_center
+  2: [7.12, 1.52]
+  3: [4.00, -0.50]
 ```
 
-配置好后只需：
+也可以按场地分文件，用 `SENTRY_TARGET_CONFIG="$HOME/field.yaml" ./start_navigation.sh` 选取。切换地图后要核对固定坐标，中心可能在墙或未知区，规划器会拒绝不可通行的终点。用 RViz 的 `Publish Point` 配合 `ros2 topic echo /clicked_point` 读取 `map` 坐标。目标只要求 XY 到位，当前不指定停车朝向。
+
+新建图时先让车停在起点，看到 `Mapping start captured in odom` 后再移动车辆。保存时将首个车心位置换算成 `map.yaml` 的 `mapping_start.position`。它与本次开机位置和 YAML 的 `origin` 含义不同。旧图缺少该字段时，指令 0 会报告 `missing_home`，其他目标仍可使用。下面的 `X`、`Y` 必须替换成核实过的实数。停止导航后运行，工具会同步更新地图清单。
 
 ```bash
-./start_navigation.sh
+python3 tools/map_manifest.py set-start --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json" --x X --y Y
 ```
 
-仓库初始坐标为 `null`，未填写会在启动节点前报错。命令行坐标优先于配置文件。换地图后重新核对两个点；不能使用 RViz 窗口像素坐标代替地图坐标。
-
-如需从 RViz 读取坐标，可以添加 `Publish Point` 工具并点击地图，在另一终端执行 `ros2 topic echo /clicked_point --once`。仿真环境的该终端还需使用相同 ROS 域。
-
-使用另一份配置文件：
+可以在启动前查看解析后的每个目标。输出中 `null` 表示缺少建图起点。
 
 ```bash
-SENTRY_ROUTE_CONFIG="$HOME/my_route.yaml" ./start_navigation.sh
+selected="$(python3 tools/map_manifest.py select --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json")"
+mapfile -t files <<< "$selected"
+python3 src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_command_nav.py \
+  --config "${SENTRY_TARGET_CONFIG:-$PWD/config/navigation_targets.yaml}" --map-yaml "${files[0]}" --check
 ```
 
-只校验坐标、不启动 ROS 或机器人：
+### 9.3 怎么看状态
 
 ```bash
-python3 src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_two_point_route.py \
-  --print-points --config config/two_point_route.yaml
+ros2 topic echo /app/nav_command
+ros2 topic echo /command_nav/status --qos-durability transient_local
 ```
 
-### 9.3 重定位、全向运动与临时受阻
+两个命令分别在已加载 ROS 环境的终端运行。`requested` 为最新编号，`active` 为尚未结束的动作所属编号，`target` 为请求的地图坐标。状态仅在发生变化时发布。
 
-重定位保留 PGM 多角度初始位姿匹配，以及 small_gicp 的点云配准、候选评分、多帧一致性和结果平滑。`localization_ready` 要求地图对齐后至少稳定 1 秒、最近 2 秒内有扫描、最近 10 秒内有接受的配准；初始单位 TF 不算重定位完成。
+| `state` | 含义与下一步 |
+| --- | --- |
+| `idle` | 没有请求，等待下位机指令 |
+| `queued` | 已记录编号，等待调度 |
+| `waiting_ready` | 等定位、TF 和 Nav2，就绪后自动下发 |
+| `sending` | 已向 `navigate_to_pose` 提交，等待接受 |
+| `navigating` | 正在前往当前点并周期重规划 |
+| `stopping` | 已清空目标，准备取消原动作 |
+| `canceling` | 已请求取消，等待旧动作结束 |
+| `cancel_pending` | Nav2 未确认取消，仍等旧动作结束，避免同时下发两个目标 |
+| `arrived` | Nav2 报告到达，等待新编号 |
+| `missing_home` | 当前地图缺少起点，按 9.2 补录或改为固定点 |
+| `rejected` | 动作未被 Nav2 接受，检查生命周期和日志 |
+| `failed` | 导航执行失败，检查起终点、墙距、通道和定位，再换编号或重新触发 |
+| `canceled` | 动作被外部取消，等待新的请求 |
 
-若自动初始位姿不正确，在 RViz 使用 **2D Pose Estimate** 在机器人真实位置点击并拖出实际朝向，观察点云是否与地图重合。对称走廊、重复结构、遮挡和场地变化仍可能造成定位歧义，不能把某次配准接受当成所有场景都能精确定位的保证。
-
-全向底盘保留 `vx`、`vy`，默认不启用必须先朝前才能移动的限制，Nav2 速度平滑仍生效。双目标导航不因目标耗时、无进展或累计 aborted 次数拉黑目标；临时障碍引起失败后保留当前目标并重试。永久不可达的点会继续重试，需要人工取消或修改。
-
-定位或新鲜 TF 持续不可用超过 2 秒时，任务取消当前动作、保留目标，等待恢复后继续。用户明确取消、目标被拒绝、通信异常或无法确认动作取消等情况仍会结束任务并报告错误，不会盲目发送第二点。双目标运行期间不要再从 RViz 或另一个客户端发送竞争目标。
-
-### 9.4 仅启动导航，之后手动点击目标
-
-标准 `start_navigation.sh` 固定启用双目标任务。如果只需重定位、Nav2 和 RViz，使用下面的进阶命令自动读取并验证当前地图，不启动双目标任务：
-
-```bash
-cd ~/sentry_nav_071
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-(
-  set -e
-  selected_map="$(python3 tools/map_manifest.py select \
-    --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json")"
-  mapfile -t saved_paths <<< "$selected_map"
-  ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-    mode:=navigation use_robot_state_pub:=True use_rviz:=True \
-    map:="${saved_paths[0]}" prior_pcd_file:="${saved_paths[1]}" \
-    enable_two_point_route:=False enable_auto_explore:=False \
-    enable_mcu_status_nav:="${SENTRY_ENABLE_MCU_SERIAL:-True}" \
-    mcu_serial_port:="${SENTRY_SERIAL_PORT:-/dev/serial_port}"
-)
-```
-
-重定位正确后使用 RViz 的 **Nav2 Goal** 发送目标。直接运行 launch 不参与三个 `.sh` 的会话锁，应先结束其他模式，按 `Ctrl+C` 结束此会话。
+编号和动作切换代码在 [rm071_command_nav.py](src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_command_nav.py)。新增普通目标只改 YAML。规划频率和重试次数在 [navigate_command.xml](src/pb2025_sentry_nav/pb2025_nav_bringup/behavior_trees/navigate_command.xml)，当前每秒重规划 3 次，失败后每隔 300 ms 最多重试 3 次。
 
 ## 10. 使用现场地图进行导航仿真
 
@@ -478,27 +463,21 @@ cd ~/sentry_nav_071
 3. 用 **Nav2 Goal** 点击目标，观察规划路径和虚拟机器人运动。
 4. 结束时在启动终端按 `Ctrl+C`。
 
-刚启动时没有虚拟初始位姿，Nav2 会保持等待，不会开始规划或执行双目标任务。每次重新启动仿真都需要重新设置 **2D Pose Estimate**；箭头应放在本次地图的已知可通行区域。仅打开地图或点击 **Nav2 Goal** 不能代替设置初始位姿。
+刚启动时没有虚拟初始位姿，Nav2 会保持等待，不会开始规划或执行编号任务。每次重新启动仿真都需要重新设置 **2D Pose Estimate**；箭头应放在本次地图的已知可通行区域。仅打开地图或点击 **Nav2 Goal** 不能代替设置初始位姿。
 
-### 10.2 仿真执行双目标任务
+### 10.2 仿真发送编号
 
-直接填写两个点：
-
-```bash
-./start_navigation_sim.sh 1.0 2.0 4.0 2.5
-```
-
-或者读取 `config/two_point_route.yaml`：
+完成 10.1 的初始位姿设置后，在另一个加载了工作区的终端运行。下面每行单独执行，观察状态再发下一条。中途改发别的编号可测试改道。
 
 ```bash
-./start_navigation_sim.sh --two-point
+ROS_DOMAIN_ID=71 ros2 topic pub --once /app/nav_command std_msgs/msg/String "{data: '1'}"
+ROS_DOMAIN_ID=71 ros2 topic pub --once /app/nav_command std_msgs/msg/String "{data: '2'}"
+ROS_DOMAIN_ID=71 ros2 topic pub --once /app/nav_command std_msgs/msg/String "{data: '0'}"
+ROS_DOMAIN_ID=71 ros2 topic pub --once /app/nav_command std_msgs/msg/String "{data: '-1'}"
+ROS_DOMAIN_ID=71 ros2 topic echo /command_nav/status --qos-durability transient_local --once
 ```
 
-两种方式都需要先在 RViz 设置虚拟初始位姿，之后自动执行第一点 `0.5 m`、第二点 `0.2 m` 的任务。使用自定义配置文件时：
-
-```bash
-SENTRY_ROUTE_CONFIG="$HOME/my_route.yaml" ./start_navigation_sim.sh --two-point
-```
+`std_msgs/String` 内只放编号。串口层已负责按换行拆分。仿真不打开真实串口，发出的速度只进入 `/sim/cmd_vel`。
 
 ### 10.3 ROS 域与仿真范围
 
@@ -547,13 +526,13 @@ ROS_DOMAIN_ID=71 rviz2 -d \
 pkill -INT -x rviz2
 ```
 
-关闭 RViz 不等于停止导航或双目标任务。若要让整套会话退出，使用下一节的命令。SSH 下 RViz 未显示时，检查当前终端是否能访问 MiniPC 的图形会话，可先查看 `echo "$DISPLAY"`；不要仅靠启动 RViz 判断导航是否正在运行。
+关闭 RViz 不等于停止导航或编号任务。若要让整套会话退出，使用下一节的命令。SSH 下 RViz 未显示时，检查当前终端是否能访问 MiniPC 的图形会话，可先查看 `echo "$DISPLAY"`；不要仅靠启动 RViz 判断导航是否正在运行。
 
 ## 12. 停止进程与重新启动
 
 ### 12.1 推荐方式
 
-在启动终端按一次 `Ctrl+C`，等待会话退出。建图还要等 PGM/YAML/PCD 保存完成，然后才能重新启动另一模式。双目标任务完成后 Nav2 仍运行，也要退出后再启动新的整套会话。
+在启动终端按一次 `Ctrl+C`，等待会话退出。建图还要等 PGM/YAML/PCD 保存完成，然后才能重新启动另一模式。编号任务完成后 Nav2 仍运行，也要退出后再启动新的整套会话。
 
 ### 12.2 从另一个终端统一请求退出
 
@@ -613,7 +592,7 @@ mkdir -p "$HOME/sentry_run_logs"
 | `SENTRY_ENABLE_MCU_SERIAL` | `True` | 建图/实车导航是否启动串口桥；仿真不使用它 |
 | `SENTRY_SERIAL_PORT` | `/dev/serial_port` | 建图/实车导航的串口设备 |
 | `SENTRY_AUTO_EXPLORE` | `False` | 建图的探索开关，当前使用方式保持 `False` |
-| `SENTRY_ROUTE_CONFIG` | 项目根目录的 `config/two_point_route.yaml` | 实车双目标配置；仿真 `--two-point` 也读取它 |
+| `SENTRY_TARGET_CONFIG` | 项目根目录的 `config/navigation_targets.yaml` | 实车和仿真共用的编号目标表 |
 | `SENTRY_SIM_DOMAIN_ID` | `71` | 仿真 ROS 域，取 0 至 232 且须不同于当前终端实车域 |
 | `ROS_DOMAIN_ID` | 未设置时通常为 `0` | 实车 ROS 域；检查命令要与所观察的会话一致 |
 
@@ -629,8 +608,8 @@ SENTRY_AUTO_EXPLORE=False ./start_mapping.sh
 
 ```bash
 ./start_mapping.sh use_rviz:=False
-./start_navigation.sh 1.0 2.0 4.0 2.5 use_composition:=False
-./start_navigation.sh 1.0 2.0 4.0 2.5 mcu_serial_baudrate:=115200
+./start_navigation.sh use_composition:=False
+./start_navigation.sh mcu_serial_baudrate:=115200
 ```
 
 | 参数 | 当前默认值 | 功能 |
@@ -656,7 +635,52 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py --show-args
 ros2 launch pb2025_nav_bringup map_simulation_launch.py --show-args
 ```
 
-`start_mapping.sh` 不允许覆盖 `mode`、`slam`、`map`、`prior_pcd_file`；`start_navigation.sh` 还不允许覆盖双目标开关与 `route_x1` 等坐标参数，坐标应使用四个位置参数或配置文件。仿真 `.sh` 只接受 `--two-point` 或四个坐标，以及 `use_rviz:=True/False`，不能把实车参数直接传给它。
+建图和导航脚本管理地图、模式和目标表。直接使用 `ros2 launch` 时需显式传入 `enable_command_nav:=True target_config:=/绝对路径/navigation_targets.yaml` 才会启用编号监听。仿真脚本只接受 `use_rviz:=True/False`，其余参数使用环境变量或修改仿真配置。
+
+### 13.3 车体、窄通道和速度
+
+除编号表和第 6 节雷达外参外，主要参数均在 [nav2_params.yaml](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml)。下表省略 `ros__parameters`。局部和全局代价地图各有一份配置，应同步修改。修改后按第 5 节重新编译、加载环境并重启。仿真沿用同一配置，[仿真覆盖文件](src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml) 单独设置模拟扫描和速度话题。
+
+| 位置与参数 | 默认值 | 什么时候改 |
+| --- | --- | --- |
+| `local_costmap`、`global_costmap` 的 `robot_radius` | 均为 `0.32 m` | 按旋转中心到最外沿的最大水平距离填写，包含装甲、轮子和突出的机构。若实测外包圆直径为 0.60 m，两处改为 `0.30` |
+| 两张图的 `footprint_padding` | `0.0 m` | 额外轮廓扩张，已在下行明确设置净空，避免重复加同一余量 |
+| `planner_server.GridBased.clearance` 与 `controller_server.FollowPath.clearance` | 均为 `0.02 m` | 每侧额外净空。实车定位、墙面建图和横向跟踪误差大时需增加，两处同步 |
+| 两张图的 `inflation_layer.inflation_radius / cost_scaling_factor` | `0.55 m / 5.0` | 软代价作用范围与衰减。增大前者使更远的墙参与选路，增大后者使代价随距离衰减更快 |
+| `planner_server.GridBased.cost_weight` | `3.0` | 越大越偏向宽通道，减小能降低绕远倾向。设为 0 仍检查车体 |
+| `slam_toolbox.resolution`、全局及局部 `resolution` | `0.05 / 0.05 / 0.025 m` | 旧图墙体过厚时检查原图。更细建图可试 0.025 m 并重建地图，单改局部图无法恢复已丢失的空隙 |
+| 全局、局部 `update_frequency` | `5 / 8 Hz` | 动态物体更新。局部窗口 `width / height` 为 5 m，须覆盖车体和刹车距离 |
+| 两张图的 `intensity_voxel_layer` 和 `terrain_map(_ext)` | 高度 `0.08–2.0 m`，地形强度 `0.1–2.0`，最近 `0.30 m`，局部最远 `5 m`、全局 `10 m` | 用实际地形点云核对低障碍物。`origin_z=0`、`z_resolution=0.05`、`z_voxels=16` 还限制了可落入体素的高度，不能只调上限。`self_filter_radius` 默认 0，勿通过加大盲区打通窄路 |
+| `terrain_analysis / terrain_analysis_ext` | `scanVoxelSize=0.05 / 0.10`，`decayTime=0.5 / 0.2 s` | 点云密度与历史保留。拖影先检查外参和时间同步 |
+| `controller_server.command_goal_checker` | `xy_goal_tolerance=0.20 m`，`yaw_goal_tolerance=6.28 rad` | 编号目标的到达半径与朝向容差。RViz 普通目标单用 `general_goal_checker` 的 0.35 m |
+| `FollowPath.final_stop_distance` | `0.15 m` | 停车距离应小于到达半径，缩小到达半径时同步减小 |
+| `FollowPath.v_linear_max / v_linear_min`，`velocity_smoother.max_velocity / min_velocity` | 平移 `±1.5 m/s` | 限速时同步改控制器和速度平滑器的 X、Y 限值。先低速测量跟踪误差和停车距离 |
+| `FollowPath.near_obstacle_cost_threshold / near_obstacle_max_linear_speed` | `160 / 0.4 m/s` | 靠墙和过窄道时的限速。减小阈值会提前减速 |
+| `FollowPath.min_lookahead_dist / max_lookahead_dist / lookahead_time` | `0.40 / 0.45 m / 0.5 s` | 前视距离。转角直线切墙时自动逐次减半，最小尝试到约 5 cm |
+| `FollowPath.translation_kp / ki / kd` | `4.0 / 0.15 / 0.4` | 平移 PID。先确认方向和刹车，再调跟踪。`enable_rotation=false`，沿用全向平移 |
+| `FollowPath.approach_velocity_scaling_dist / min_approach_linear_velocity` | `1.0 m / 0.30 m/s` | 进站减速。局部刹车限速优先，串口不再抬升导航速度 |
+| `FollowPath.collision_check_distance / reaction_time / braking_decel` | `1.5 m / 0.20 s / 1.2 m/s²` | 按实测延迟与可保证的减速度调整。减速度不得高估，检查距离至少覆盖 `v × 延迟 + v² / (2 × 减速度)` |
+| `velocity_smoother.max_accel / max_decel` | 平移 `+0.8 / −1.2 m/s²` | 与刹车模型和底盘实测能力匹配。控制器与平滑器均为 20 Hz，串口下发 50 Hz |
+| `controller_server.failure_tolerance`、`progress_checker.required_movement_radius / movement_time_allowance` | `3 s`、`0.10 m / 25 s` | 控制短时失败和长时间无进展的判断 |
+
+**0.70 米通道示例**　圆形车体直径 0.60 m，居中每侧有 5 cm，扣除每侧 2 cm 净空后只剩 3 cm。默认直径 0.64 m 时每侧只剩 1 cm。条件为地图有效宽度严格大于 `2 × (外包圆半径 + 净空)`，且有连续可走的中心轨迹。矩形底盘只知道车宽时不能直接把半宽当外包圆半径。当前算法使用外包圆，不能保证长方形车靠固定朝向挤过小于外包圆直径的通道。
+
+全局 A* 同时搜索格心和格线。5 cm 原图上按 2.5 cm 间距找车心，墙仍按原始占用格的边界计算。253 禁止车心进入，254、255 和地图外均不可通过。低于 253 的膨胀成本只影响偏好，允许两侧软膨胀带重叠。禁斜穿墙角，不挪动终点，不复用已失效路线。局部控制按圆形车体沿当前速度和前视方向的扫掠范围检查，并按可用距离限制速度。若实测误差超过剩余空间，先调整建图、定位或车速，不应虚填更小车体。
+
+### 13.4 重定位、点云和启动参数
+
+| `nav2_params.yaml` 中的节点 | 当前设置与调法 |
+| --- | --- |
+| `rm071_pgm_initial_pose` | 默认收集 `required_messages=30` 帧，`wait_timeout_sec=15.0`。失败后 `retry_on_failure=true`，间隔 `retry_delay_sec=3.0` 秒重新收集。`yaw_step_deg=3.0` 越小搜索越细、越慢 |
+| 二维匹配质量 | `min_vertical_cells=180`，`min_within_20_ratio=0.75`，`max_median_distance=0.10 m`。同一张图复用近邻索引，每轮角度搜索共享地图 FFT，最后用保留约 80% 近邻的二维 ICP 精调 |
+| 对称场地 | `reject_ambiguous=true`。两个候选相差至少 `0.50 m` 或 `12°`，命中率差和中位距离差均在 `0.015`、`0.015 m` 内时重新采样。对应 `ambiguity_translation_separation`、`ambiguity_yaw_separation_deg`、`ambiguity_within_ratio_margin`、`ambiguity_median_margin` |
+| `small_gicp_relocalization` | `registration_period_ms=500` 为定时器间隔，实际还受点数和计算时间影响。`num_threads=4`、`num_neighbors=20`。地图、当前帧、粗配准体素 `global_leaf_size / registered_leaf_size / coarse_leaf_size` 为 `0.10 / 0.075 / 0.25 m`，增大体素会减少点数，可能损失窄墙细节 |
+| 三维全局搜索 | `global_search_voxel_resolution=0.30`、`global_search_xy_resolution=0.60`、`global_search_yaw_resolution_rad=0.3926991`。每个角度预计算点坐标索引，保留 `global_search_top_candidates=24` 个种子、`coarse_refine_hypotheses=6` 个精配准假设。`global_search_max_source_points=1200` 为打分采样上限 |
+| 点数与质量 | `max_accumulated_points=120000`、`max_accumulation_time_sec=2.0`，初始下采样需 `global_search_min_source_points=800`。初始共识 `relocalization_consensus_required=3`，`relocalization_consensus_min_inlier_ratio=0.88`，`relocalization_consensus_max_mean_error=0.08`。连续跟踪 `min_source_points=120`、`min_inlier_ratio=0.28`、`max_mean_error=0.20`。先查地图是否配套、点数和外参，再调整阈值 |
+
+`enable_pgm_initial_pose:=False` 时需要在 RViz 手动给出实际初始位姿。下位机编号从 `nav_command_topic:=/app/nav_command` 接入。保持 `mcu_serial_read_mode:=line mcu_line_numeric_mode:=command`，现有二进制状态模式不会下发编号目标。串口速度超时默认 0.5 s，断线重试间隔 1 s，在 `rm071_mcu_serial_receiver.py` 的 `cmd_vel_timeout_sec / reconnect_interval_sec` 声明处修改。
+
+可选的 [systemd 模板](deploy/systemd/sentry-navigation.service) 只启动监听，不预设目标。使用前按机器修改 `User/Group`、工程路径、`HOME`、`ROS_DOMAIN_ID`、串口及显示会话的环境变量。启动前的 [检查脚本](tools/wait_boot_ready.sh) 使用 `xdpyinfo`，默认 `SENTRY_BOOT_WAIT_SEC=90`。无桌面模式需设 `SENTRY_USE_RVIZ=False` 并移除模板中等待桌面的 `ExecStartPre`。仓库不会自动安装该服务。
 
 ## 14. 运行状态检查与故障排查
 
@@ -689,7 +713,7 @@ ros2 lifecycle get /controller_server
 
 `base_footprint` 是机器人在地面的基准坐标系，`front_mid360` 是雷达坐标系，`gimbal_yaw` 表示当前模型中的机器人朝向，`gimbal_yaw_fake` 是导航使用的虚拟朝向参考系，不是一个需要单独“启动”的硬件节点。它们的关系由机器人描述、传感器里程计和速度变换程序共同维护。
 
-建图模式不使用导航重定位的 `localization_ready`；实车双目标导航必须等它有效，Nav2 节点也应进入 `active`。看到 `map` 或 `base_footprint` 暂缺时，先排查雷达/IMU、机器人模型展开和完整 TF 链，不要先改 frame 名称来掩盖缺失链路。
+建图模式不使用导航重定位的 `localization_ready`；实车编号导航必须等它有效，Nav2 节点也应进入 `active`。看到 `map` 或 `base_footprint` 暂缺时，先排查雷达/IMU、机器人模型展开和完整 TF 链，不要先改 frame 名称来掩盖缺失链路。
 
 ### 14.3 规划路径、速度和串口
 
@@ -724,8 +748,10 @@ journalctl -k -n 50 --no-pager
 | 已有地图但提示无有效地图 | 使用 `map_manifest.py select` 查看原因；检查 PGM/YAML/PCD、记录路径和 `SENTRY_MAP_ROOT` |
 | 保存后仍加载旧图 | 新一次保存可能未通过校验；查看退出日志和 `latest.json`，不要只看目录时间 |
 | 地图文件修改后拒绝加载 | 核对文件是否仍配套，再用 `record` 重新登记；不要直接篡改校验值 |
-| 不带坐标启动导航立即报错 | `config/two_point_route.yaml` 仍是 `null` 或内容非法，填写坐标或传四个数字 |
-| 双目标任务一直等待 | 检查点云、`localization_ready`、Nav2 生命周期与新鲜 TF；必要时在 RViz 指定实际初始位姿 |
+| 收到指令仍空闲 | 核对 `/app/nav_command`、行尾 LF、`mcu_line_numeric_mode`，确认串口与监听节点已启动 |
+| `missing_home` | 按第 9 节给旧地图补录建图起点，或直接为 0 号填固定坐标 |
+| `Insufficient clearance` 或 `No connected route` | 检查目标是否落墙、车心是否在未知区、两张代价地图的净空和车体半径，确认原图通道宽度 |
+| 编号任务一直等待 | 检查点云、`localization_ready`、Nav2 生命周期与新鲜 TF；必要时在 RViz 指定实际初始位姿 |
 | 规划了路线但没有运动 | 沿速度话题逐段检查，再检查串口、最低有效速度、底盘状态及定位是否暂停 |
 | 点云与地图歪斜或相差 180° | 核对使用的配套地图、雷达外参和初始位姿；在 RViz 确认实际位置与朝向后重新给初始位姿 |
 | 仿真看不到机器人或没有 TF | 先用 `2D Pose Estimate` 放置虚拟机器人，确认 RViz 与检查终端都在仿真域 |
@@ -740,16 +766,18 @@ journalctl -k -n 50 --no-pager
 | 路径 | 用途 |
 | --- | --- |
 | `start_mapping.sh` | 人工控制建图入口、会话锁和本次地图路径 |
-| `start_navigation.sh` | 自动选图并执行双目标实车导航 |
+| `start_navigation.sh` | 自动选图并执行编号实车导航 |
 | `start_navigation_sim.sh` | 自动选图并启动独立域的导航仿真 |
-| `config/two_point_route.yaml` | 两个目标的地图坐标 |
+| `config/navigation_targets.yaml` | 编号与目标的对应表 |
+| `src/pb2025_sentry_nav/pb_nav2_plugins/include/pb_nav2_plugins/planners/clearance_grid.hpp` | 半格 A*、圆形扫掠检查和制动限速 |
+| `src/pb2025_sentry_nav/pb_omni_pid_pursuit_controller/src/omni_pid_pursuit_controller.cpp` | 全向跟踪、弯道前视与限速 |
 | `tools/check_mapping.py` | 建图安装环境预检查 |
 | `tools/mapping_session.py` | 管理建图子进程、转发正常停止信号、等待保存 |
 | `tools/map_manifest.py` | 校验、登记和选择成套地图 |
 | `src/pb2025_sentry_nav/pb2025_nav_bringup/launch/` | 实车与仿真启动文件 |
 | `src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml` | 实车建图、重定位、导航参数 |
 | `src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml` | 仿真覆盖参数 |
-| `src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/` | 地图记录、双目标任务、串口桥、初始位姿等辅助程序 |
+| `src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/` | 地图记录、编号任务、串口桥、初始位姿等辅助程序 |
 | `src/pb2025_sentry_nav/small_gicp_relocalization/` | 修改后的重定位程序 |
 | `small_gicp/` | 固定版本的配准库，由重定位包一起编译 |
 | `src/nav2_loopback_sim/` | Nav2 运动学仿真器的 Humble 适配版本 |
@@ -765,25 +793,24 @@ cd ~/sentry_nav_071
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-检查范围包括 launch 配置、地图保存与校验、入口参数、双目标状态机、重定位几何和仿真运动/扫描。Linux 下还会运行 Bash 与停止信号相关测试；Windows 下的部分检查会因平台不支持而跳过。
+检查范围包括 launch 配置、地图保存与校验、入口参数、指令状态机、重定位几何和仿真运动/扫描。Linux 下还会运行 Bash 与停止信号相关测试；Windows 下的部分检查会因平台不支持而跳过。
 
-2026-10-31 已在 Ubuntu 22.04、ROS 2 Humble 的 MiniPC 上完成以下验证。当时只连接 MID360 雷达，没有连接底盘串口，自主探索保持关闭。
+不依赖 ROS 的 C++17 测试可以单独编译。它们覆盖 0.70 m 通道、偏置入口、直角弯、过窄拒绝、障碍变化后的重规划、刹车函数和三维占用打分。
 
-| 检查项 | 实测结果 |
-| --- | --- |
-| 依赖与编译 | `rosdep check` 通过，19 个 ROS 包编译成功 |
-| 回归测试 | Linux 上 61 项全部通过，包括 Bash 入口、停止信号、仿真启动顺序和串口速度帧测试 |
-| 雷达建图 | 雷达点云约 20 Hz、IMU 约 125 Hz、配准点云和里程计约 20 Hz，二维地图持续更新 |
-| 安装外参 | `base_footprint -> front_mid360` 为 `[-0.07, 0, 0.52] m`，倒装 `roll=3.14 rad` |
-| 退出保存 | 成功生成 PGM、YAML、二进制 PCD，校验通过后更新 `latest.json`；该次 PCD 约 102 MB |
-| RViz 导航仿真 | 自动加载刚保存的地图，规划、虚拟扫描、全向移动和双目标任务均实际运行 |
-| 双目标切换与停车 | 第一点距离约 `0.405 m` 时切换；第二点进入 `0.2 m` 后结束，速度归零后的终点误差约 `0.127 m`，累计虚拟行程约 `5.2 m` |
+```bash
+g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/pb_nav2_plugins/include \
+  tests/clearance_grid_test.cpp -o /tmp/sentry_clearance && /tmp/sentry_clearance
+g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/small_gicp_relocalization/include \
+  tests/occupancy_search_test.cpp -o /tmp/sentry_search && /tmp/sentry_search
+```
 
-同日又在新保存的 `356 x 372` 地图上验证了仿真启动顺序：初始位姿设置前，地图服务 Active、规划器和导航器 Unconfigured；设置后自动进入 Active 并完成双目标任务，累计虚拟行程约 `28.8 m`，第一点切换距离约 `0.470 m`，停车后的终点误差约 `0.145 m`。新增 4 项启动状态检查，覆盖位姿未设置、TF 缺失或过期、重复启动请求及启动失败。
+第 5 节编译完成后，运行 ROS 插件测试和第 10 节仿真，最后再核验现场定位和停车距离。
 
-串口打包修复了缓存 `vx` 覆盖有效速度的问题。新增 5 项协议检查，并在隔离 ROS 域的伪终端上运行真实串口节点，收到 70 帧 CRC 有效数据，验证死区补偿后的速度被正确编码，最后一帧运动命令出现在约 `0.5 s`，随后三轴速度归零。该测试不连接实体底盘，不代表下位机接收确认。
-
-本次为静止雷达生成的局部验证地图，只能在已知可通行区域测试，不代表完整现场地图。停止建图时还观察到 Livox、RViz 的非零退出日志和组合容器退出超时回收，地图与 PCD 保存完成且无残留建图进程；第三方进程的退出行为仍需继续排查。实车行驶、避障、制动和三维点云重定位尚未在本次硬件接线条件下验收。
+```bash
+colcon test --base-paths src --packages-select pb_nav2_plugins \
+  --ctest-args -R 'test_(intensity_voxel_layer|inflation_escape_planner)' --output-on-failure
+colcon test-result --verbose
+```
 
 ### 15.3 范围、固定依赖与第三方许可
 

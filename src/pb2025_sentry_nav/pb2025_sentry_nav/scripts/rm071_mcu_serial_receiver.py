@@ -328,7 +328,7 @@ class McuSerialReceiver(Node):
         msg = String()
         msg.data = command
         self.command_pub.publish(msg)
-        self.get_logger().info(f"serial command received: '{command}'")
+        self.get_logger().debug(f"serial command received: '{command}'")
 
     def _handle_line_text(self, text: str) -> None:
         if self.line_numeric_mode in ("command", "both"):
@@ -370,8 +370,8 @@ class McuSerialReceiver(Node):
         while b"\n" in self.rx_buffer:
             line, _, rest = self.rx_buffer.partition(b"\n")
             self.rx_buffer = bytearray(rest)
-            text = line.decode("utf-8", errors="ignore").strip()
-            if not text:
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text or "\ufffd" in text:
                 continue
             self._handle_line_text(text)
 

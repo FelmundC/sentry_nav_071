@@ -158,11 +158,8 @@ def generate_launch_description():
 
     enable_pgm_initial_pose = LaunchConfiguration("enable_pgm_initial_pose")
 
-    enable_two_point_route = LaunchConfiguration("enable_two_point_route")
-    route_x1 = LaunchConfiguration("route_x1")
-    route_y1 = LaunchConfiguration("route_y1")
-    route_x2 = LaunchConfiguration("route_x2")
-    route_y2 = LaunchConfiguration("route_y2")
+    enable_command_nav = LaunchConfiguration("enable_command_nav")
+    target_config = LaunchConfiguration("target_config")
 
     enable_auto_explore = LaunchConfiguration("enable_auto_explore")
 
@@ -319,14 +316,10 @@ def generate_launch_description():
         description="Run the PGM initial-pose helper once after navigation starts",
     )
 
-    declare_enable_two_point_route_cmd = DeclareLaunchArgument(
-        "enable_two_point_route", default_value="False",
-        description="Automatically visit two points after localization and Nav2 are ready",
+    declare_enable_command_nav_cmd = DeclareLaunchArgument(
+        "enable_command_nav", default_value="False", description="Route MCU numbers to Nav2"
     )
-    declare_route_x1_cmd = DeclareLaunchArgument("route_x1", default_value="", description="Point 1 map X in metres")
-    declare_route_y1_cmd = DeclareLaunchArgument("route_y1", default_value="", description="Point 1 map Y in metres")
-    declare_route_x2_cmd = DeclareLaunchArgument("route_x2", default_value="", description="Point 2 map X in metres")
-    declare_route_y2_cmd = DeclareLaunchArgument("route_y2", default_value="", description="Point 2 map Y in metres")
+    declare_target_config_cmd = DeclareLaunchArgument("target_config", default_value="")
 
     declare_enable_auto_explore_cmd = DeclareLaunchArgument(
         "enable_auto_explore",
@@ -523,14 +516,14 @@ def generate_launch_description():
 
     initial_pose_cmd = TimerAction(
         condition=IfCondition(mode_and_true("navigation", enable_pgm_initial_pose)),
-        period=6.0,
+        period=1.0,
         actions=[Node(
             package="pb2025_sentry_nav",
             executable="rm071_pgm_initial_pose.py",
             name="rm071_pgm_initial_pose",
             output="screen",
             namespace=namespace,
-            parameters=[{
+            parameters=[configured_params, {
                 "map_yaml": ParameterValue(map_yaml_file, value_type=str),
                 "input_topic": "registered_scan",
                 "use_sim_time": use_sim_time,
@@ -539,16 +532,16 @@ def generate_launch_description():
         )],
     )
 
-    start_two_point_route_node = Node(
-        condition=IfCondition(mode_and_true("navigation", enable_two_point_route)),
+    start_command_nav_node = Node(
+        condition=IfCondition(mode_and_true("navigation", enable_command_nav)),
         package="pb2025_sentry_nav",
-        executable="rm071_two_point_route.py",
-        name="rm071_two_point_route",
+        executable="rm071_command_nav.py",
+        name="rm071_command_nav",
         output="screen",
         namespace=namespace,
-        arguments=["--", route_x1, route_y1, route_x2, route_y2],
+        arguments=["--config", target_config, "--map-yaml", map_yaml_file],
         parameters=[{"use_sim_time": use_sim_time}],
-        remappings=[("/tf", "tf"), ("/tf_static", "tf_static")],
+        remappings=[("/app/nav_command", nav_command_topic), ("/tf", "tf"), ("/tf_static", "tf_static")],
     )
 
     rviz_cmd = IncludeLaunchDescription(
@@ -659,6 +652,7 @@ def generate_launch_description():
                 "baudrate": mcu_serial_baudrate,
                 "status_topic": mcu_status_topic,
                 "command_topic": nav_command_topic,
+                "deadzone_compensation_enabled": ParameterValue(is_mode("mapping"), value_type=bool),
                 "cmd_vel_topic": "/cmd_vel",
                 "read_mode": mcu_serial_read_mode,
                 "line_numeric_mode": mcu_line_numeric_mode,
@@ -707,11 +701,8 @@ def generate_launch_description():
 
     ld.add_action(declare_enable_pgm_initial_pose_cmd)
 
-    ld.add_action(declare_enable_two_point_route_cmd)
-    ld.add_action(declare_route_x1_cmd)
-    ld.add_action(declare_route_y1_cmd)
-    ld.add_action(declare_route_x2_cmd)
-    ld.add_action(declare_route_y2_cmd)
+    ld.add_action(declare_enable_command_nav_cmd)
+    ld.add_action(declare_target_config_cmd)
 
     ld.add_action(declare_enable_auto_explore_cmd)
 
@@ -763,7 +754,7 @@ def generate_launch_description():
 
     ld.add_action(initial_pose_cmd)
 
-    ld.add_action(start_two_point_route_node)
+    ld.add_action(start_command_nav_node)
 
     ld.add_action(delayed_mapping_bringup_cmd)
 

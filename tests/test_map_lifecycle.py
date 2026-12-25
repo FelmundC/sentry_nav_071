@@ -6,6 +6,7 @@ import struct
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -70,6 +71,39 @@ class MapLifecycleTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recorder.save_occupancy_grid(message, path)
             self.assertFalse(path.exists())
+
+    def test_mapping_start_is_transformed_and_saved_independently_of_image_origin(self):
+        q = types.SimpleNamespace(x=0.0, y=0.0, z=math.sin(math.pi/4), w=math.cos(math.pi/4))
+        transform = types.SimpleNamespace(rotation=q, translation=types.SimpleNamespace(x=10, y=-5, z=0))
+        position = recorder.transform_mapping_start((1.0, 2.0, 0.0), transform)
+        self.assertAlmostEqual(position[0], 8.0)
+        self.assertAlmostEqual(position[1], -4.0)
+        with tempfile.TemporaryDirectory() as directory:
+            _, path = recorder.save_occupancy_grid(grid(), Path(directory)/"map.yaml", {
+                "frame_id": "map", "position": position, "source": "first_mapping_robot_tf"})
+            metadata = yaml.safe_load(path.read_text())
+            self.assertEqual(metadata["mapping_start"]["position"], position)
+            self.assertEqual(metadata["origin"][:2], [-2.0, 1.5])
+
+    def test_manual_mapping_start_preserves_map_files_and_updates_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            recorder.save_occupancy_grid(grid(), root/"map.yaml")
+            pcd(root/"map.pcd")
+            latest = root/"latest.json"
+            manifest.record_map(latest, root/"map.yaml", root/"map.pcd")
+            before = [(root/name).read_bytes() for name in ("map.pgm", "map.pcd")]
+            manifest.set_mapping_start(latest, 2.3, -4.5)
+            self.assertEqual(yaml.safe_load((root/"map.yaml").read_text())["mapping_start"]["position"],
+                             [2.3, -4.5])
+            self.assertEqual(manifest.select_map(latest)[0], (root/"map.yaml").resolve())
+            self.assertEqual([(root/name).read_bytes() for name in ("map.pgm", "map.pcd")], before)
+            original = (root/"map.yaml").read_bytes()
+            with patch.object(manifest, "record_map", side_effect=OSError("test failure")):
+                with self.assertRaises(OSError):
+                    manifest.set_mapping_start(latest, 8, 9)
+            self.assertEqual((root/"map.yaml").read_bytes(), original)
+            self.assertEqual(manifest.select_map(latest)[0], (root/"map.yaml").resolve())
 
     def test_latest_map_is_updated_only_after_complete_pcd(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -38,7 +38,19 @@ def atomic_write(path, data):
             temporary.unlink()
 
 
-def save_occupancy_grid(message, yaml_path):
+def transform_mapping_start(position, transform):
+    from scipy.spatial.transform import Rotation
+
+    q = transform.rotation
+    t = transform.translation
+    values = [*position, q.x, q.y, q.z, q.w, t.x, t.y, t.z]
+    if len(position) != 3 or not all(math.isfinite(float(value)) for value in values):
+        raise ValueError("mapping start transform contains invalid values")
+    point = Rotation.from_quat([q.x, q.y, q.z, q.w]).apply(position) + [t.x, t.y, t.z]
+    return [float(point[0]), float(point[1])]
+
+
+def save_occupancy_grid(message, yaml_path, mapping_start=None):
     if not usable_map(message):
         raise ValueError("no usable occupancy grid")
     yaml_path = Path(yaml_path).expanduser().resolve()
@@ -71,6 +83,8 @@ def save_occupancy_grid(message, yaml_path):
         "occupied_thresh": 0.65,
         "free_thresh": 0.25,
     }
+    if mapping_start is not None:
+        metadata["mapping_start"] = mapping_start
     header = f"P5\n{width} {height}\n255\n".encode("ascii")
     atomic_write(pgm_path, header + image[::-1].tobytes())
     atomic_write(yaml_path, yaml.safe_dump(metadata, sort_keys=False).encode("utf-8"))
@@ -84,6 +98,8 @@ def main():
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
     from rclpy.signals import SignalHandlerOptions
+    from rclpy.time import Time
+    from tf2_ros import Buffer, TransformException, TransformListener
 
     class MapRecorder(Node):
         def __init__(self):
@@ -94,6 +110,12 @@ def main():
             if not self.yaml_path:
                 raise ValueError("map_yaml_file is required")
             self.latest = None
+            self.start_odom_position = None
+            self.start_odom_stamp_ns = None
+            self.mapping_start = None
+            self.tf_buffer = Buffer()
+            self.tf_listener = TransformListener(self.tf_buffer, self)
+            self.start_timer = self.create_timer(0.05, self.update_start)
             qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                              reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -104,6 +126,40 @@ def main():
         def on_map(self, message):
             if usable_map(message):
                 self.latest = message
+
+        def update_start(self):
+            try:
+                if self.start_odom_position is None:
+                    first = self.tf_buffer.lookup_transform("odom", "gimbal_yaw_fake", Time())
+                    stamp = first.header.stamp.sec * 1000000000 + first.header.stamp.nanosec
+                    age = (self.get_clock().now().nanoseconds - stamp) / 1e9
+                    p = first.transform.translation
+                    if not (-0.2 <= age <= 0.5) or not all(math.isfinite(v) for v in (p.x, p.y, p.z)):
+                        return
+                    self.start_odom_position = (p.x, p.y, p.z)
+                    self.start_odom_stamp_ns = stamp
+                    self.get_logger().info(
+                        f"Mapping start captured in odom: ({p.x:.4f}, {p.y:.4f}, {p.z:.4f})")
+                if self.latest is None:
+                    return
+                frame = self.latest.header.frame_id.lstrip("/")
+                if frame != "map":
+                    return
+                alignment = self.tf_buffer.lookup_transform(frame, "odom", Time())
+                stamp = alignment.header.stamp.sec * 1000000000 + alignment.header.stamp.nanosec
+                age = (self.get_clock().now().nanoseconds - stamp) / 1e9
+                # slam_launch publishes a timeless static map -> odom transform.
+                if stamp != 0 and not (-0.5 <= age <= 1.0):
+                    return
+                # Keep the first robot pose, expressed using the latest SLAM map alignment.
+                self.mapping_start = {
+                    "frame_id": frame,
+                    "position": transform_mapping_start(self.start_odom_position, alignment.transform),
+                    "captured_at_ns": self.start_odom_stamp_ns,
+                    "source": "first_mapping_robot_tf",
+                }
+            except (TransformException, ValueError):
+                return
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = MapRecorder()
@@ -125,8 +181,13 @@ def main():
         try:
             if node.latest is None:
                 raise RuntimeError("no usable map received; previous map is unchanged")
-            pgm_path, yaml_path = save_occupancy_grid(node.latest, node.yaml_path)
+            pgm_path, yaml_path = save_occupancy_grid(node.latest, node.yaml_path, node.mapping_start)
             print(f"Saved occupancy map: {pgm_path}, {yaml_path}", flush=True)
+            if node.mapping_start is None:
+                print("Mapping start was unavailable; set it explicitly before automatic return.",
+                      file=sys.stderr, flush=True)
+            else:
+                print(f"Saved mapping start: {node.mapping_start}", flush=True)
             result = 0
         except Exception as exc:
             print(f"Map save failed: {exc}", file=sys.stderr, flush=True)

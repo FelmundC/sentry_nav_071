@@ -106,6 +106,8 @@ class SimulationTest(unittest.TestCase):
         self.assertAlmostEqual(pose.translation.y, 0.1)
         self.assertEqual(node.odom_samples[-1].child_frame_id, "base_footprint")
         self.assertEqual(node.odom_samples[-1].header.frame_id, "odom")
+        self.assertAlmostEqual(node.odom_samples[-1].twist.twist.linear.x,
+                               math.cos(math.pi / 2 + .01) - .5 * math.sin(math.pi / 2 + .01))
 
     def test_expired_command_stops_motion_and_keeps_zero_odometry_alive(self):
         node = self.simulator()

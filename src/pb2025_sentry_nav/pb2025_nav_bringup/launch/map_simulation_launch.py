@@ -32,20 +32,14 @@ def generate_launch_description():
     bringup_dir = get_package_share_directory("pb2025_nav_bringup")
     map_file = LaunchConfiguration("map")
     use_rviz = LaunchConfiguration("use_rviz")
-    enable_route = LaunchConfiguration("enable_two_point_route")
+    enable_command_nav = LaunchConfiguration("enable_command_nav")
     params_file = LaunchConfiguration("params_file")
-    route_x1 = LaunchConfiguration("route_x1")
-    route_y1 = LaunchConfiguration("route_y1")
-    route_x2 = LaunchConfiguration("route_x2")
-    route_y2 = LaunchConfiguration("route_y2")
+    target_config = LaunchConfiguration("target_config")
     declarations = [
         DeclareLaunchArgument("map", description="Saved map YAML to simulate"),
         DeclareLaunchArgument("use_rviz", default_value="True"),
-        DeclareLaunchArgument("enable_two_point_route", default_value="False"),
-        DeclareLaunchArgument("route_x1", default_value=""),
-        DeclareLaunchArgument("route_y1", default_value=""),
-        DeclareLaunchArgument("route_x2", default_value=""),
-        DeclareLaunchArgument("route_y2", default_value=""),
+        DeclareLaunchArgument("enable_command_nav", default_value="False"),
+        DeclareLaunchArgument("target_config", default_value=""),
         DeclareLaunchArgument("params_file", default_value=os.path.join(
             bringup_dir, "config/reality/nav2_params.yaml")),
     ]
@@ -94,10 +88,10 @@ def generate_launch_description():
                  "node_names": [item[1] for item in server_specs]}]),
         Node(package="pb2025_sentry_nav", executable="rm071_sim_startup.py",
              name="rm071_sim_startup", output="screen", parameters=[{"use_sim_time": False}]),
-        Node(package="pb2025_sentry_nav", executable="rm071_two_point_route.py",
-             name="rm071_two_point_route", condition=IfCondition(enable_route),
+        Node(package="pb2025_sentry_nav", executable="rm071_command_nav.py",
+             name="rm071_command_nav", condition=IfCondition(enable_command_nav),
              output="screen", parameters=[{"use_sim_time": False}],
-             arguments=["--", route_x1, route_y1, route_x2, route_y2]),
+             arguments=["--config", target_config, "--map-yaml", map_file]),
         Node(package="rviz2", executable="rviz2", condition=IfCondition(use_rviz),
              output="screen", arguments=["-d", os.path.join(bringup_dir, "rviz/nav2_map_simulation.rviz")]),
     ])

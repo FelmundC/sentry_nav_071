@@ -319,7 +319,15 @@ class LoopbackSimulator(Node):
         odom.pose.pose.position.x = odom_to_base_link.transform.translation.x
         odom.pose.pose.position.y = odom_to_base_link.transform.translation.y
         odom.pose.pose.orientation = odom_to_base_link.transform.rotation
-        odom.twist.twist = self.curr_cmd_vel if self.curr_cmd_vel is not None else Twist()
+        # Match sensor_scan_generation: velocity axes coincide with odom /
+        # gimbal_yaw_fake even when the simulated chassis is turned.
+        if self.curr_cmd_vel is not None:
+            q = odom.pose.pose.orientation
+            yaw = tf_transformations.euler_from_quaternion([q.x, q.y, q.z, q.w])[2]
+            vx, vy = self.curr_cmd_vel.linear.x, self.curr_cmd_vel.linear.y
+            odom.twist.twist.linear.x = vx * math.cos(yaw) - vy * math.sin(yaw)
+            odom.twist.twist.linear.y = vx * math.sin(yaw) + vy * math.cos(yaw)
+            odom.twist.twist.angular.z = self.curr_cmd_vel.angular.z
         self.odom_pub.publish(odom)
 
     def info(self, msg):

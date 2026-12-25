@@ -190,14 +190,6 @@ protected:
   void applyApproachVelocityScaling(const nav_msgs::msg::Path & path, double & linear_vel) const;
 
   /**
-   * @brief Returns the highest local-costmap value sampled along the path.
-   * This value is used only for speed limiting and never rejects a planned path.
-   * @param path Local path to sample
-   * @return Highest sampled cost. Cells outside the local window are ignored.
-   */
-  unsigned char getMaxPathCost(const nav_msgs::msg::Path & path) const;
-
-  /**
    * @brief Caps translation speed while the checked path is inside the
    * inflation band.
    * @param max_path_cost Maximum cost observed in the sampling horizon
@@ -309,6 +301,7 @@ private:
   double max_velocity_scaling_factor_rate_;
   double near_obstacle_max_linear_speed_{0.8};
   double collision_check_distance_{1.5};
+  double clearance_, braking_decel_, reaction_time_;
   unsigned char near_obstacle_cost_threshold_{200};
   tf2::Duration transform_tolerance_;
 

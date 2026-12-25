@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="3" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="3">
+      <PipelineSequence name="NavigateCommand">
+        <RateController hz="3.0">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="command_goal_checker"/>
+      </PipelineSequence>
+      <Delay delay_msec="300"><AlwaysSuccess/></Delay>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

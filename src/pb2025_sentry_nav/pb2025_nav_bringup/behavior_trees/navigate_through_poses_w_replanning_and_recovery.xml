@@ -15,7 +15,9 @@
                 <ComputePathThroughPoses goals="{goals}"
                                          path="{path}"
                                          planner_id="GridBased"/>
-                <Wait wait_duration="0.3"/>
+                <Delay delay_msec="300">
+                  <AlwaysSuccess/>
+                </Delay>
               </RecoveryNode>
             </ReactiveSequence>
           </RateController>

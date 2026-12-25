@@ -56,6 +56,25 @@ class McuSerialProtocolTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<H", frame, 13)[0], reference_crc(frame[:13]))
         return struct.unpack_from("<fff", frame, 1)
 
+    def test_split_and_batched_lines_do_not_turn_bad_bytes_into_goals(self):
+        node = self.receiver()
+        node.rx_buffer, node.line_numeric_mode = bytearray(), "command"
+        node._publish_command = Mock()
+        node._handle_line(b"1")
+        node._publish_command.assert_not_called()
+        node._handle_line(b"\r\n2\n\xff1\n0\n-")
+        node._handle_line(b"1\n")
+        self.assertEqual([c.args[0] for c in node._publish_command.call_args_list],
+                         ["1", "2", "0", "-1"])
+
+    def test_braking_speed_reaches_the_wire_unchanged(self):
+        node = self.receiver()
+        node.deadzone_compensation_enabled = False
+        with patch.object(time, "monotonic", return_value=10.1):
+            node._send_current_cmd()
+        for value, expected in zip(self.decode(node.ser.write.call_args.args[0]), (.12, -.16, .02)):
+            self.assertAlmostEqual(value, expected, places=6)
+
     def test_crc_matches_known_vector(self):
         self.assertEqual(self.receiver_type._crc16(b"123456789"), 0x6F91)
 

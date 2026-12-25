@@ -4,8 +4,7 @@
     type="pb_nav2_plugins::InflationEscapePlanner"
     base_class_type="nav2_core::GlobalPlanner">
     <description>
-      Theta* planner wrapper that escapes non-lethal inflation zones and projects
-      unsafe goals to the nearest safe costmap cell.
+      Clearance-aware A* with exact endpoints and soft inflation costs.
     </description>
   </class>
 </library>

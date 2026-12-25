@@ -17,6 +17,7 @@
 #include <algorithm>
 
 #include "nav2_core/exceptions.hpp"
+#include "pb_nav2_plugins/planners/clearance_grid.hpp"
 #include "nav2_util/geometry_utils.hpp"
 #include "nav2_util/node_utils.hpp"
 
@@ -123,6 +124,13 @@ void OmniPidPursuitController::configure(
   declare_parameter_if_not_declared(
     node, plugin_name_ + ".collision_check_distance", rclcpp::ParameterValue(1.5));
 
+  declare_parameter_if_not_declared(
+    node, plugin_name_ + ".clearance", rclcpp::ParameterValue(0.02));
+  declare_parameter_if_not_declared(
+    node, plugin_name_ + ".braking_decel", rclcpp::ParameterValue(1.2));
+  declare_parameter_if_not_declared(
+    node, plugin_name_ + ".reaction_time", rclcpp::ParameterValue(0.2));
+
   node->get_parameter(plugin_name_ + ".translation_kp", translation_kp_);
   node->get_parameter(plugin_name_ + ".translation_ki", translation_ki_);
   node->get_parameter(plugin_name_ + ".translation_kd", translation_kd_);
@@ -176,12 +184,12 @@ void OmniPidPursuitController::configure(
   near_obstacle_max_linear_speed_ = std::max(0.0, near_obstacle_max_linear_speed_);
   node->get_parameter(plugin_name_ + ".collision_check_distance", collision_check_distance_);
   collision_check_distance_ = std::max(costmap_->getResolution(), collision_check_distance_);
-  RCLCPP_INFO(
-    logger_,
-    "Path-cost hard stop disabled; near-obstacle threshold=%d, speed=%.2f m/s, "
-    "sampling horizon=%.2f m",
-    static_cast<int>(near_obstacle_cost_threshold_), near_obstacle_max_linear_speed_,
-    collision_check_distance_);
+  node->get_parameter(plugin_name_ + ".clearance", clearance_);
+  node->get_parameter(plugin_name_ + ".braking_decel", braking_decel_);
+  node->get_parameter(plugin_name_ + ".reaction_time", reaction_time_);
+  if (clearance_ < 0 || braking_decel_ <= 0 || reaction_time_ < 0) {
+    throw nav2_core::PlannerException("Invalid chassis clearance or braking parameters");
+  }
   RCLCPP_INFO(logger_, "Final stop distance: %.2f m", final_stop_distance_);
 
   node->get_parameter("controller_frequency", control_frequency);
@@ -250,9 +258,6 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
 {
   std::lock_guard<std::mutex> lock_reinit(mutex_);
 
-  nav2_costmap_2d::Costmap2D * costmap = costmap_ros_->getCostmap();
-  std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
-
   if (global_plan_.poses.empty()) {
     throw nav2_core::PlannerException("Received plan with zero length");
   }
@@ -282,14 +287,49 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
     return stop;
   }
 
-  // Find look ahead distance and point on path and publish
-  double lookahead_dist = getLookAheadDistance(velocity);
+  geometry_msgs::msg::PoseStamped current;
+  if (!transformPose(costmap_ros_->getGlobalFrameID(), pose, current)) {
+    throw nav2_core::PlannerException("Cannot transform robot into local costmap");
+  }
+  std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*costmap_->getMutex());
+  const double x = current.pose.position.x - costmap_->getOriginX();
+  const double y = current.pose.position.y - costmap_->getOriginY();
+  const double radius = costmap_ros_->getLayeredCostmap()->getCircumscribedRadius();
+  pb_nav2_plugins::ClearanceGrid grid(
+    costmap_->getSizeInCellsX(), costmap_->getSizeInCellsY(),
+    costmap_->getResolution(), costmap_->getCharMap(), radius + clearance_);
+  lock.unlock();
 
-  auto carrot_pose = getLookAheadPoint(lookahead_dist, transformed_plan);
+  const double yaw = tf2::getYaw(current.pose.orientation);
+  const double speed = hypot(velocity.linear.x, velocity.linear.y);
+  if (speed > 0.) {
+    const double stopping = speed * reaction_time_ + speed * speed / (2. * braking_decel_);
+    const double heading = yaw + atan2(velocity.linear.y, velocity.linear.x);
+    if (grid.ray({x, y}, heading, stopping).distance < stopping) {
+      geometry_msgs::msg::TwistStamped brake;
+      brake.header = pose.header;
+      return brake;
+    }
+  }
+
+  // The chord to the pursuit point can cut across a wall at a bend, even
+  // when every point on the global path itself is clear.
+  geometry_msgs::msg::PoseStamped carrot_pose;
+  pb_nav2_plugins::ClearanceGrid::Ray ray;
+  double lin_dist, theta_dist;
+  double lookahead = getLookAheadDistance(velocity);
+  while (true) {
+    carrot_pose = getLookAheadPoint(lookahead, transformed_plan);
+    lin_dist = hypot(carrot_pose.pose.position.x, carrot_pose.pose.position.y);
+    theta_dist = atan2(carrot_pose.pose.position.y, carrot_pose.pose.position.x);
+    ray = grid.ray({x, y}, yaw + theta_dist, std::max(collision_check_distance_, lin_dist + 1e-6));
+    if (ray.distance > lin_dist) {break;}
+    lookahead *= 0.5;
+    if (lookahead < 0.05) {
+      throw nav2_core::PlannerException("No safe local pursuit direction");
+    }
+  }
   carrot_pub_->publish(createCarrotMsg(carrot_pose));
-
-  double lin_dist = hypot(carrot_pose.pose.position.x, carrot_pose.pose.position.y);
-  double theta_dist = atan2(carrot_pose.pose.position.y, carrot_pose.pose.position.x);
   double angle_to_goal = tf2::getYaw(carrot_pose.pose.orientation);
 
   if (use_rotate_to_heading_) {
@@ -306,37 +346,10 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
 
   applyApproachVelocityScaling(transformed_plan, lin_vel);
 
-  // Transform local frame to global frame to use in collision checking
-  nav_msgs::msg::Path costmap_frame_local_plan;
-
-  geometry_msgs::msg::PoseStamped current_costmap_pose;
-  if (!transformPose(costmap_ros_->getGlobalFrameID(), pose, current_costmap_pose)) {
-    throw nav2_core::PlannerException("Unable to transform current pose into local costmap frame");
-  }
-  costmap_frame_local_plan.header.frame_id = costmap_ros_->getGlobalFrameID();
-  costmap_frame_local_plan.header.stamp = pose.header.stamp;
-  costmap_frame_local_plan.poses.push_back(current_costmap_pose);
-
-  double checked_distance = 0.0;
-  double previous_x = 0.0;
-  double previous_y = 0.0;
-  for (const auto & local_pose : transformed_plan.poses) {
-    checked_distance +=
-      std::hypot(local_pose.pose.position.x - previous_x, local_pose.pose.position.y - previous_y);
-    geometry_msgs::msg::PoseStamped map_pose;
-    if (!transformPose(costmap_ros_->getGlobalFrameID(), local_pose, map_pose)) {
-      throw nav2_core::PlannerException("Unable to transform local path into local costmap frame");
-    }
-    costmap_frame_local_plan.poses.push_back(map_pose);
-    previous_x = local_pose.pose.position.x;
-    previous_y = local_pose.pose.position.y;
-    if (checked_distance >= collision_check_distance_) {
-      break;
-    }
-  }
-
-  const unsigned char max_path_cost = getMaxPathCost(costmap_frame_local_plan);
-  applyNearObstacleVelocityLimit(max_path_cost, lin_vel);
+  applyNearObstacleVelocityLimit(ray.peak, lin_vel);
+  const double available = std::min(ray.distance, final_distance - final_stop_distance_);
+  lin_vel = std::clamp(
+    lin_vel, 0., pb_nav2_plugins::brakingSpeed(available, braking_decel_, reaction_time_));
 
   geometry_msgs::msg::TwistStamped cmd_vel;
   cmd_vel.header = pose.header;
@@ -394,7 +407,9 @@ nav_msgs::msg::Path OmniPidPursuitController::transformGlobalPlan(
     stamped_pose.header.frame_id = global_plan_.header.frame_id;
     stamped_pose.header.stamp = robot_pose.header.stamp;
     stamped_pose.pose = global_plan_pose.pose;
-    transformPose(costmap_ros_->getBaseFrameID(), stamped_pose, transformed_pose);
+    if (!transformPose(costmap_ros_->getBaseFrameID(), stamped_pose, transformed_pose)) {
+      throw nav2_core::PlannerException("Cannot transform path into base frame");
+    }
     transformed_pose.pose.position.z = 0.0;
     return transformed_pose;
   };
@@ -516,43 +531,6 @@ bool OmniPidPursuitController::transformPose(
     RCLCPP_ERROR(logger_, "Exception in transformPose: %s", ex.what());
   }
   return false;
-}
-
-unsigned char OmniPidPursuitController::getMaxPathCost(const nav_msgs::msg::Path & path) const
-{
-  if (path.poses.empty()) {
-    return nav2_costmap_2d::FREE_SPACE;
-  }
-
-  auto costmap = costmap_ros_->getCostmap();
-  const double sample_step = std::max(0.01, costmap->getResolution() * 0.5);
-  unsigned char max_path_cost = nav2_costmap_2d::FREE_SPACE;
-
-  auto sample_cost = [&](double x, double y) {
-    unsigned int mx, my;
-    if (!costmap->worldToMap(x, y, mx, my)) {
-      return;
-    }
-    max_path_cost = std::max(max_path_cost, costmap->getCost(mx, my));
-  };
-
-  const auto & first = path.poses.front().pose.position;
-  sample_cost(first.x, first.y);
-
-  for (size_t i = 1; i < path.poses.size(); ++i) {
-    const auto & from = path.poses[i - 1].pose.position;
-    const auto & to = path.poses[i].pose.position;
-    const double segment_length = std::hypot(to.x - from.x, to.y - from.y);
-    const int steps = std::max(1, static_cast<int>(std::ceil(segment_length / sample_step)));
-    for (int step = 1; step <= steps; ++step) {
-      const double ratio = static_cast<double>(step) / static_cast<double>(steps);
-      const double x = from.x + ratio * (to.x - from.x);
-      const double y = from.y + ratio * (to.y - from.y);
-      sample_cost(x, y);
-    }
-  }
-
-  return max_path_cost;
 }
 
 void OmniPidPursuitController::applyNearObstacleVelocityLimit(

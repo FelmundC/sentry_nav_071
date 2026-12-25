@@ -14,7 +14,7 @@ from geometry_msgs.msg import PoseWithCovarianceStamped
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.time import Time
-from scipy import ndimage, optimize, signal, spatial
+from scipy import fft, ndimage, spatial
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 from tf2_ros import Buffer, TransformListener
@@ -49,6 +49,8 @@ class PgmInitialPose(Node):
         self.declare_parameter("robot_base_frame", "gimbal_yaw")
         self.declare_parameter("required_messages", 30)
         self.declare_parameter("wait_timeout_sec", 15.0)
+        self.declare_parameter("retry_on_failure", True)
+        self.declare_parameter("retry_delay_sec", 3.0)
         self.declare_parameter("yaw_step_deg", 3.0)
         self.declare_parameter("min_vertical_cells", 180)
         self.declare_parameter("min_within_20_ratio", 0.75)
@@ -72,6 +74,10 @@ class PgmInitialPose(Node):
         )
         self.wait_timeout_sec = max(
             3.0, float(self.get_parameter("wait_timeout_sec").value)
+        )
+        self.retry_on_failure = bool(self.get_parameter("retry_on_failure").value)
+        self.retry_delay_sec = max(
+            0.2, float(self.get_parameter("retry_delay_sec").value)
         )
         self.yaw_step_deg = max(
             1.0, float(self.get_parameter("yaw_step_deg").value)
@@ -130,6 +136,8 @@ class PgmInitialPose(Node):
         self.solve_started = False
         self.finished = False
         self.succeeded = False
+        self.retry_at = None
+        self.attempt = 1
         self.started_at = time.monotonic()
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -145,7 +153,10 @@ class PgmInitialPose(Node):
         )
 
     def _on_cloud(self, msg):
-        if self.solve_started:
+        if self.finished or self.solve_started or self.retry_at is not None:
+            return
+        # GICP subscribes only after it has loaded both PCD indices.
+        if self.publish_initial_pose and not self.initial_pose_pub.get_subscription_count():
             return
         points = point_cloud2.read_points_numpy(
             msg, field_names=["x", "y", "z"], skip_nans=True
@@ -160,15 +171,38 @@ class PgmInitialPose(Node):
             threading.Thread(target=self._solve, daemon=True).start()
 
     def _check_timeout(self):
-        if self.finished or self.solve_started:
+        if self.finished:
+            return
+        if self.retry_at is not None:
+            if time.monotonic() >= self.retry_at:
+                self.clouds.clear()
+                self.scan_frame = ""
+                self.started_at = time.monotonic()
+                self.attempt += 1
+                self.solve_started = False
+                self.retry_at = None
+                self.get_logger().info(
+                    f"PGM attempt {self.attempt}: collecting fresh scans"
+                )
+            return
+        if self.solve_started:
             return
         if time.monotonic() - self.started_at <= self.wait_timeout_sec:
             return
-        self.get_logger().error(
-            f"Timed out waiting for point cloud on {self.input_topic}"
-        )
-        self.finished = True
-        rclpy.shutdown()
+        self._failed_attempt(f"Timed out waiting for point cloud on {self.input_topic}")
+
+    def _failed_attempt(self, reason):
+        self.get_logger().error(f"PGM attempt {self.attempt} failed: {reason}")
+        if self.retry_on_failure:
+            self.solve_started = True
+            self.retry_at = time.monotonic() + self.retry_delay_sec
+            self.get_logger().warn(
+                f"Retrying PGM alignment in {self.retry_delay_sec:.1f}s; "
+                "localization remains unverified and automatic goals stay blocked"
+            )
+        else:
+            self.finished = True
+            rclpy.try_shutdown()
 
     @staticmethod
     def _load_map(yaml_path):
@@ -204,13 +238,15 @@ class PgmInitialPose(Node):
         cell_size = 0.08
         finite = points[np.isfinite(points).all(axis=1)]
         indices = np.floor(finite[:, :2] / cell_size).astype(np.int32)
-        unique, inverse = np.unique(indices, axis=0, return_inverse=True)
+        # Pack a signed XY pair losslessly instead of sorting structured rows.
+        keys = (indices[:, 0].astype(np.int64) << 32) | indices[:, 1].astype(np.uint32)
+        _, first, inverse, counts = np.unique(
+            keys, return_index=True, return_inverse=True, return_counts=True)
+        unique = indices[first]
         z_min = np.full(len(unique), np.inf, dtype=np.float32)
         z_max = np.full(len(unique), -np.inf, dtype=np.float32)
-        counts = np.zeros(len(unique), dtype=np.int32)
         np.minimum.at(z_min, inverse, finite[:, 2])
         np.maximum.at(z_max, inverse, finite[:, 2])
-        np.add.at(counts, inverse, 1)
         keep = ((z_max - z_min) >= 0.25) & (counts >= 3)
         return (unique[keep].astype(np.float64) + 0.5) * cell_size
 
@@ -239,6 +275,11 @@ class PgmInitialPose(Node):
         target = ndimage.binary_dilation(
             occupied, iterations=2
         ).astype(np.float32)
+        # One map transform for the entire yaw sweep. The scan's bounding
+        # diagonal bounds the raster width and height at every orientation.
+        diameter = int(np.ceil(np.linalg.norm(np.ptp(source, axis=0)) / resolution)) + 1
+        shape = tuple(fft.next_fast_len(n + diameter, real=True) for n in target.shape)
+        spectrum = fft.rfftn(target, shape)
         candidates = []
         for yaw_deg in np.arange(-180.0, 180.0, self.yaw_step_deg):
             yaw = math.radians(float(yaw_deg))
@@ -246,14 +287,19 @@ class PgmInitialPose(Node):
             source_raster, source_minimum = self._rasterize(
                 rotated, resolution
             )
-            correlation = signal.fftconvolve(
-                target, source_raster[::-1, ::-1], mode="full"
-            )
-            flat_indices = np.argpartition(correlation.ravel(), -3)[-3:]
-            for flat_index in flat_indices:
-                row, column = np.unravel_index(
-                    flat_index, correlation.shape
-                )
+            scan_fft = fft.rfftn(source_raster[::-1, ::-1], shape)
+            correlation = fft.irfftn(scan_fft * spectrum, shape)
+            rows, cols = np.add(target.shape, source_raster.shape) - 1
+            correlation = correlation[:rows, :cols]
+            # Separate maxima to preserve alternative rooms at the same yaw.
+            radius = max(1, int(0.35 / resolution))
+            for _ in range(3):
+                row, column = np.unravel_index(correlation.argmax(), correlation.shape)
+                score = float(correlation[row, column])
+                if score < 0.5:
+                    break
+                correlation[max(0, row - radius):row + radius + 1,
+                            max(0, column - radius):column + radius + 1] = -1
                 offset = np.array(
                     [
                         column - (source_raster.shape[1] - 1),
@@ -273,7 +319,7 @@ class PgmInitialPose(Node):
                 )
                 candidates.append(
                     (
-                        float(correlation[row, column]),
+                        score,
                         normalize_angle(yaw + float(origin[2])),
                         translation,
                     )
@@ -283,34 +329,29 @@ class PgmInitialPose(Node):
 
     @staticmethod
     def _refine(source, target_tree, candidate):
-        def objective(parameters):
-            yaw, tx, ty = parameters
-            transformed = rotate(source, yaw) + np.array([tx, ty])
-            distances, _ = target_tree.query(
-                transformed, k=1, workers=-1
-            )
-            clipped = np.minimum(distances, 0.60)
-            cutoff = np.quantile(clipped, 0.80)
-            trimmed = clipped[clipped <= cutoff]
-            return float(np.mean(np.square(trimmed)))
-
-        initial = np.array(
-            [candidate[1], candidate[2][0], candidate[2][1]]
-        )
-        result = optimize.minimize(
-            objective,
-            initial,
-            method="Powell",
-            options={"maxiter": 100, "xtol": 1e-4, "ftol": 1e-6},
-        )
-        yaw = normalize_angle(float(result.x[0]))
-        translation = np.asarray(result.x[1:3], dtype=np.float64)
-        transformed = rotate(source, yaw) + translation
-        distances, _ = target_tree.query(
-            transformed, k=1, workers=-1
-        )
+        # Trim the largest residuals and solve the rigid 2-D update in closed
+        # form. Reuse one KD tree and avoid spawning workers per evaluation.
+        _, yaw, translation = candidate
+        keep_count = max(1, int(math.ceil(.80 * len(source))))
+        for _ in range(24):
+            transformed = rotate(source, yaw) + translation
+            distances, nearest = target_tree.query(transformed, k=1)
+            cutoff = min(.60, np.partition(distances, keep_count - 1)[keep_count - 1])
+            mask = distances <= cutoff
+            if np.count_nonzero(mask) < 3:
+                break
+            a, b = transformed[mask], target_tree.data[nearest[mask]]
+            ca, cb = a.mean(axis=0), b.mean(axis=0)
+            cov = (a - ca).T @ (b - cb)
+            step = math.atan2(cov[0, 1] - cov[1, 0], cov[0, 0] + cov[1, 1])
+            translation = rotate((translation - ca)[None, :], step)[0] + cb
+            yaw = normalize_angle(yaw + step)
+            if abs(step) < 1e-4 and np.linalg.norm(cb - ca) < 1e-4:
+                break
+        distances, _ = target_tree.query(rotate(source, yaw) + translation, k=1)
+        trimmed = np.partition(np.minimum(distances, .60), keep_count - 1)[:keep_count]
         return {
-            "objective": float(result.fun),
+            "objective": float(np.mean(trimmed ** 2)),
             "yaw": yaw,
             "translation": translation,
             "within_20": float(np.mean(distances <= 0.20)),
@@ -318,15 +359,16 @@ class PgmInitialPose(Node):
         }
 
     def _solve_alignment(self, points):
-        occupied, resolution, origin = self._load_map(self.map_yaml)
+        if not hasattr(self, "_map_index"):
+            data = self._load_map(self.map_yaml)
+            self._map_index = (*data, spatial.cKDTree(self._occupied_points(*data)))
+        occupied, resolution, origin, target_tree = self._map_index
         source = self._select_vertical_structure(points)
         if len(source) < self.min_vertical_cells:
             raise RuntimeError(
                 f"Only {len(source)} vertical cells; "
                 f"required {self.min_vertical_cells}"
             )
-        target = self._occupied_points(occupied, resolution, origin)
-        target_tree = spatial.cKDTree(target)
         coarse = self._coarse_candidates(
             source, occupied, resolution, origin
         )
@@ -468,11 +510,11 @@ class PgmInitialPose(Node):
                     time.sleep(0.4)
             self.succeeded = True
         except Exception as ex:
-            self.get_logger().error(f"PGM initial pose failed: {ex}")
-        finally:
-            self.finished = True
-            time.sleep(0.3)
-            rclpy.shutdown()
+            self._failed_attempt(str(ex))
+            return
+        self.finished = True
+        time.sleep(0.3)
+        rclpy.try_shutdown()
 
 
 def main():

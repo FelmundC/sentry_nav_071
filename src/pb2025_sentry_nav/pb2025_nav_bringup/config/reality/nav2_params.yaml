@@ -176,13 +176,30 @@ fake_vel_transform:
     forward_min_linear_speed: 0.3
     forward_min_angular_speed: 0.1
 
+rm071_pgm_initial_pose:
+  ros__parameters:
+    required_messages: 30
+    wait_timeout_sec: 15.0
+    retry_on_failure: true
+    retry_delay_sec: 3.0
+    yaw_step_deg: 3.0
+    min_vertical_cells: 180
+    min_within_20_ratio: 0.75
+    max_median_distance: 0.10
+    reject_ambiguous: true
+    ambiguity_within_ratio_margin: 0.015
+    ambiguity_median_margin: 0.015
+    ambiguity_translation_separation: 0.50
+    ambiguity_yaw_separation_deg: 12.0
+
 small_gicp_relocalization:
   ros__parameters:
     use_sim_time: False
     num_threads: 4
     num_neighbors: 20
     global_leaf_size: 0.1
-    registered_leaf_size: 0.05
+    registered_leaf_size: 0.075
+    registration_period_ms: 500
     max_dist_sq: 1.0
     min_source_points: 120
     min_inlier_ratio: 0.28
@@ -429,7 +446,7 @@ controller_server:
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 3.0
     progress_checker_plugins: ["progress_checker"]
-    goal_checker_plugins: ["general_goal_checker", "two_point_goal_checker"]
+    goal_checker_plugins: ["general_goal_checker", "command_goal_checker"]
     controller_plugins: ["FollowPath"]
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
@@ -440,7 +457,7 @@ controller_server:
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.35
       yaw_goal_tolerance: 6.28
-    two_point_goal_checker:
+    command_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.20
@@ -469,20 +486,18 @@ controller_server:
       # Preserve the measured chassis minimum when using omnidirectional output.
       min_approach_linear_velocity: 0.30
       approach_velocity_scaling_dist: 1.0
-      # Stay inside both the normal 0.35 m and two-point 0.20 m goal tolerances.
+      # Stay inside both the normal 0.35 m and command 0.20 m goal tolerances.
       final_stop_distance: 0.15
       v_linear_min: -1.5
       v_linear_max: 1.5
       v_angular_min: -3.0
       v_angular_max: 3.0
-      # The controller never rejects a path by centerline cost or footprint
-      # width. Once the global planner returns a path, inflation cost only
-      # limits translation speed.
-      near_obstacle_cost_threshold: 200
+      clearance: 0.02
+      braking_decel: 1.2
+      reaction_time: 0.20
+      near_obstacle_cost_threshold: 160
       near_obstacle_max_linear_speed: 0.4
-      # Check only the immediate braking horizon. Looking 1.5 m ahead caused
-      # the controller to stop before reaching a narrow passage.
-      collision_check_distance: 0.75
+      collision_check_distance: 1.5
       curvature_min: 0.4                                # 低曲率阈值，低于此值不减速。
       curvature_max: 0.7                                # 高曲率阈值，高于此值大幅减速。
       reduction_ratio_at_high_curvature: 0.5            # 高曲率时的速度降低比例。 0.5 (即减速 50%)
@@ -505,7 +520,9 @@ local_costmap:
       # 0.32 m radius chassis. Use 2.5 cm cells locally so collision checks do
       # not quantize most of that clearance into a single 5 cm cell.
       resolution: 0.025
-      robot_radius: 0.32 # real chassis radius
+      track_unknown_space: true
+      robot_radius: 0.32 # maximum physical radius
+      footprint_padding: 0.0
       plugins: ["static_layer", "intensity_voxel_layer", "inflation_layer"]
       intensity_voxel_layer:
         plugin: pb_nav2_costmap_2d::IntensityVoxelLayer
@@ -541,11 +558,8 @@ local_costmap:
         subscribe_to_updates: False
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        # Keep the real 0.32 m collision radius, but reduce the soft band so
-        # narrow passages remain traversable. A lower scaling factor makes
-        # the remaining 0.10 m band expensive instead of letting paths hug it.
-        cost_scaling_factor: 2.0
-        inflation_radius: 0.42
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.55
       always_send_full_costmap: False
 
 global_costmap:
@@ -556,7 +570,8 @@ global_costmap:
       publish_frequency: 2.0
       global_frame: map
       robot_base_frame: gimbal_yaw_fake
-      robot_radius: 0.32 # real chassis radius
+      robot_radius: 0.32 # maximum physical radius
+      footprint_padding: 0.0
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer", "intensity_voxel_layer", "inflation_layer"]
@@ -594,8 +609,8 @@ global_costmap:
         subscribe_to_updates: False
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 2.0
-        inflation_radius: 0.42
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.55
       always_send_full_costmap: False
 
 # The yaml_filename does not need to be specified since it going to be set by defaults in launch.
@@ -620,33 +635,8 @@ planner_server:
     planner_plugins: ["GridBased"]
     GridBased:
       plugin: "pb_nav2_plugins::InflationEscapePlanner"
-      how_many_corners: 8
-      w_euc_cost: 1.0
-      # Prefer the low-cost center of open passages without changing inflation
-      # geometry or making a narrow passage impassable.
-      w_traversal_cost: 120.0
-      w_heuristic_cost: 1.0
-      # If a goal is slightly inside inflation, project it only
-      # to a safe cell in the robot's current reachable component.
-      safe_cost: 98
-      project_unsafe_goal: true
-      goal_projection_radius: 0.6
-      # Penalize high and rising inflation costs so escape paths move away from
-      # walls instead of following the inflation boundary.
-      escape_cost_weight: 12.0
-      # An inflated start is valid: first follow the shortest non-lethal path
-      # out of inflation, then let Theta* plan the remaining route.
-      escape_search_radius: 2.0
-      # Periodic replanning must not cancel a path that was already valid.
-      # For the same requested goal, retain and trim the last successful path
-      # when a temporary costmap update makes Theta* return an empty path.
-      reuse_last_valid_path: true
-      cached_path_goal_tolerance: 0.35
-      cached_path_max_start_distance: 1.0
-      # Reuse is permitted only while every sampled route cell remains below
-      # the inscribed threshold. This prevents an exploration path planned
-      # through unknown space from crossing a newly observed wall.
-      cached_path_max_cost: 252
+      clearance: 0.02
+      cost_weight: 3.0
 
 smoother_server:
   ros__parameters:

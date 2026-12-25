@@ -57,9 +57,6 @@ private:
   bool findGlobalInitialGuesses(
     const pcl::PointCloud<pcl::PointCovariance> & source,
     std::vector<std::pair<double, Eigen::Isometry3d>> * candidates) const;
-  double scoreGlobalCandidate(
-    const pcl::PointCloud<pcl::PointCovariance> & source,
-    const Eigen::Isometry3d & candidate) const;
   size_t globalGridOffset(int x, int y, int z) const;
   bool updateRelocalizationConsensus(
     const Eigen::Isometry3d & candidate, Eigen::Isometry3d * consensus_pose,
@@ -192,7 +189,6 @@ private:
   pcl::PointCloud<pcl::PointCovariance>::Ptr coarse_target_;
 
   std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> target_tree_;
-  std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> source_tree_;
   std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> coarse_target_tree_;
   std::shared_ptr<
     small_gicp::Registration<

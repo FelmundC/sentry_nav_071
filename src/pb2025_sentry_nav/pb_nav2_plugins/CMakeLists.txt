@@ -26,11 +26,19 @@ ament_auto_add_library(planners SHARED
   src/planners/inflation_escape_planner.cpp
 )
 
-ament_target_dependencies(planners
-  nav2_theta_star_planner
-)
-
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_intensity_voxel_layer test/test_intensity_voxel_layer.cpp)
+  target_link_libraries(test_intensity_voxel_layer pb_nav2_layers)
+  ament_target_dependencies(test_intensity_voxel_layer
+    nav2_costmap_2d nav2_util rclcpp sensor_msgs tf2_ros
+  )
+  ament_add_gtest(test_inflation_escape_planner test/test_inflation_escape_planner.cpp)
+  target_link_libraries(test_inflation_escape_planner planners)
+  ament_target_dependencies(test_inflation_escape_planner
+    nav2_costmap_2d nav2_util rclcpp tf2_ros
+  )
+
   set(ament_cmake_clang_format_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-format")
   set(ament_cmake_clang_tidy_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-tidy")
   find_package(ament_lint_auto REQUIRED)
