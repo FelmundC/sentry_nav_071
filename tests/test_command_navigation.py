@@ -130,6 +130,9 @@ class CommandTest(unittest.TestCase):
         planner = params["planner_server"]["ros__parameters"]["GridBased"]
         local = control["FollowPath"]
         self.assertEqual(local["clearance"], planner["clearance"])
+        self.assertEqual([local["translation_" + term] for term in ("kp", "ki", "kd")],
+                         [4., 0., 0.])
+        self.assertEqual(local["tracking_allowance"], .007)
         for key in ("local_costmap", "global_costmap"):
             grid = params[key][key]["ros__parameters"]
             self.assertEqual(grid["robot_radius"], .32)

@@ -131,6 +131,9 @@ void OmniPidPursuitController::configure(
   declare_parameter_if_not_declared(
     node, plugin_name_ + ".reaction_time", rclcpp::ParameterValue(0.2));
 
+  declare_parameter_if_not_declared(
+    node, plugin_name_ + ".tracking_allowance", rclcpp::ParameterValue(0.007));
+
   node->get_parameter(plugin_name_ + ".translation_kp", translation_kp_);
   node->get_parameter(plugin_name_ + ".translation_ki", translation_ki_);
   node->get_parameter(plugin_name_ + ".translation_kd", translation_kd_);
@@ -187,7 +190,8 @@ void OmniPidPursuitController::configure(
   node->get_parameter(plugin_name_ + ".clearance", clearance_);
   node->get_parameter(plugin_name_ + ".braking_decel", braking_decel_);
   node->get_parameter(plugin_name_ + ".reaction_time", reaction_time_);
-  if (clearance_ < 0 || braking_decel_ <= 0 || reaction_time_ < 0) {
+  node->get_parameter(plugin_name_ + ".tracking_allowance", tracking_allowance_);
+  if (clearance_ < 0 || braking_decel_ <= 0 || reaction_time_ < 0 || tracking_allowance_ < 0) {
     throw nav2_core::PlannerException("Invalid chassis clearance or braking parameters");
   }
   RCLCPP_INFO(logger_, "Final stop distance: %.2f m", final_stop_distance_);
@@ -323,7 +327,9 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
     lin_dist = hypot(carrot_pose.pose.position.x, carrot_pose.pose.position.y);
     theta_dist = atan2(carrot_pose.pose.position.y, carrot_pose.pose.position.x);
     ray = grid.ray({x, y}, yaw + theta_dist, std::max(collision_check_distance_, lin_dist + 1e-6));
-    if (ray.distance > lin_dist) {break;}
+    if (grid.canPursue({x, y}, yaw + theta_dist, lin_dist, lookahead, tracking_allowance_, ray)) {
+      break;
+    }
     lookahead *= 0.5;
     if (lookahead < 0.05) {
       throw nav2_core::PlannerException("No safe local pursuit direction");

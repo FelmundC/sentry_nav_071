@@ -301,7 +301,7 @@ private:
   double max_velocity_scaling_factor_rate_;
   double near_obstacle_max_linear_speed_{0.8};
   double collision_check_distance_{1.5};
-  double clearance_, braking_decel_, reaction_time_;
+  double clearance_, braking_decel_, reaction_time_, tracking_allowance_;
   unsigned char near_obstacle_cost_threshold_{200};
   tf2::Duration transform_tolerance_;
 

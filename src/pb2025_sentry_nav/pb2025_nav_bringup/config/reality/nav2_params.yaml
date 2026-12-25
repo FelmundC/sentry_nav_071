@@ -465,8 +465,10 @@ controller_server:
     FollowPath:
       plugin: "pb_omni_pid_pursuit_controller::OmniPidPursuitController"
       translation_kp: 4.0
-      translation_ki: 0.15
-      translation_kd: 0.4
+      # Dynamic lookahead changes the setpoint discontinuously at an entrance.
+      # Use proportional speed with the separate braking/acceleration envelope.
+      translation_ki: 0.0
+      translation_kd: 0.0
       enable_rotation: false
       rotation_kp: 3.0
       rotation_ki: 0.1
@@ -493,6 +495,7 @@ controller_server:
       v_angular_min: -3.0
       v_angular_max: 3.0
       clearance: 0.02
+      tracking_allowance: 0.007
       braking_decel: 1.2
       reaction_time: 0.20
       near_obstacle_cost_threshold: 160

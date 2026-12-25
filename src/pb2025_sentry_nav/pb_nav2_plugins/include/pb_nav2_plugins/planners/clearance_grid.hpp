@@ -24,21 +24,22 @@ public:
   // First contact of a moving disk with the map boundary or an obstacle.
   // The Minkowski sum of a row of cells and a disk has two rectangular
   // strips and four round corners. No fixed sampling interval is needed.
-  Ray ray(Point p, double angle, double limit) const
+  Ray ray(Point p, double angle, double limit, double extra = 0.) const
   {
+    const double radius = r_ + extra;
     const double dx = std::cos(angle), dy = std::sin(angle);
-    if (p.x <= r_ || p.y <= r_ || p.x >= w_ * res_ - r_ || p.y >= h_ * res_ - r_) {
+    if (p.x <= radius || p.y <= radius || p.x >= w_ * res_ - radius || p.y >= h_ * res_ - radius) {
       return {0., 253};
     }
-    if (dx > 0.) {limit = std::min(limit, (w_ * res_ - r_ - p.x) / dx);}
-    if (dx < 0.) {limit = std::min(limit, (r_ - p.x) / dx);}
-    if (dy > 0.) {limit = std::min(limit, (h_ * res_ - r_ - p.y) / dy);}
-    if (dy < 0.) {limit = std::min(limit, (r_ - p.y) / dy);}
+    if (dx > 0.) {limit = std::min(limit, (w_ * res_ - radius - p.x) / dx);}
+    if (dx < 0.) {limit = std::min(limit, (radius - p.x) / dx);}
+    if (dy > 0.) {limit = std::min(limit, (h_ * res_ - radius - p.y) / dy);}
+    if (dy < 0.) {limit = std::min(limit, (radius - p.y) / dy);}
     const double end_x = p.x + dx * limit, end_y = p.y + dy * limit;
-    const int x0 = std::max(0, static_cast<int>((std::min(p.x, end_x) - r_) / res_) - 1);
-    const int y0 = std::max(0, static_cast<int>((std::min(p.y, end_y) - r_) / res_) - 1);
-    const int x1 = std::min(w_, static_cast<int>((std::max(p.x, end_x) + r_) / res_) + 1);
-    const int y1 = std::min(h_, static_cast<int>((std::max(p.y, end_y) + r_) / res_) + 1);
+    const int x0 = std::max(0, static_cast<int>((std::min(p.x, end_x) - radius) / res_) - 1);
+    const int y0 = std::max(0, static_cast<int>((std::min(p.y, end_y) - radius) / res_) - 1);
+    const int x1 = std::min(w_, static_cast<int>((std::max(p.x, end_x) + radius) / res_) + 1);
+    const int y1 = std::min(h_, static_cast<int>((std::max(p.y, end_y) + radius) / res_) + 1);
     unsigned char peak = 0;
     for (int y = y0; y < y1 && limit > 0.; ++y) {
       const double bottom = y * res_ - p.y, top = bottom + res_;
@@ -72,20 +73,32 @@ public:
           box(left, right, bottom, top);
           continue;
         }
-        box(left - r_, right + r_, bottom, top);
-        box(left, right, bottom - r_, top + r_);
+        box(left - radius, right + radius, bottom, top);
+        box(left, right, bottom - radius, top + radius);
         for (double cx : {left, right}) {
           for (double cy : {bottom, top}) {
             const double cross = cx * dy - cy * dx;
-            if (std::abs(cross) > r_) {continue;}
+            if (std::abs(cross) > radius) {continue;}
             const double dot = cx * dx + cy * dy;
-            const double half = std::sqrt(r_ * r_ - cross * cross);
+            const double half = std::sqrt(radius * radius - cross * cross);
             if (dot + half >= 0.) {limit = std::min(limit, std::max(0., dot - half));}
           }
         }
       }
     }
     return {limit, peak};
+  }
+
+  // Prefer a shorter chord before a tight entrance. The extra tracking
+  // allowance is advisory: retain the original clearance at the shortest
+  // lookahead and when the robot already lies within this soft band.
+  bool canPursue(Point p, double angle, double distance, double lookahead,
+    double allowance, const Ray & swept) const
+  {
+    if (swept.distance <= distance) {return false;}
+    if (lookahead < .10 || allowance == 0.) {return true;}
+    const auto preferred = ray(p, angle, distance + 1e-6, allowance);
+    return preferred.distance == 0. || preferred.distance > distance;
   }
 
   std::vector<Point> plan(Point start, Point goal, double weight) const

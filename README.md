@@ -657,7 +657,8 @@ ros2 launch pb2025_nav_bringup map_simulation_launch.py --show-args
 | `FollowPath.v_linear_max / v_linear_min`，`velocity_smoother.max_velocity / min_velocity` | 平移 `±1.5 m/s` | 限速时同步改控制器和速度平滑器的 X、Y 限值。先低速测量跟踪误差和停车距离 |
 | `FollowPath.near_obstacle_cost_threshold / near_obstacle_max_linear_speed` | `160 / 0.4 m/s` | 靠墙和过窄道时的限速。减小阈值会提前减速 |
 | `FollowPath.min_lookahead_dist / max_lookahead_dist / lookahead_time` | `0.40 / 0.45 m / 0.5 s` | 前视距离。转角直线切墙时自动逐次减半，最小尝试到约 5 cm |
-| `FollowPath.translation_kp / ki / kd` | `4.0 / 0.15 / 0.4` | 平移 PID。先确认方向和刹车，再调跟踪。`enable_rotation=false`，沿用全向平移 |
+| `FollowPath.tracking_allowance` | `0.007 m` | 选择前视点时偏好额外 7 mm 的跟踪空间，提前向窄口中心靠拢。最短前视和已进入该余量范围时仍用原净空，设为 0 可关闭此偏好 |
+| `FollowPath.translation_kp / ki / kd` | `4.0 / 0.0 / 0.0` | 平移只启用比例项，前视距离突变时避免微分冲击。速度平滑和制动单独限幅。`enable_rotation=false`，沿用全向平移 |
 | `FollowPath.approach_velocity_scaling_dist / min_approach_linear_velocity` | `1.0 m / 0.30 m/s` | 进站减速。局部刹车限速优先，串口不再抬升导航速度 |
 | `FollowPath.collision_check_distance / reaction_time / braking_decel` | `1.5 m / 0.20 s / 1.2 m/s²` | 按实测延迟与可保证的减速度调整。减速度不得高估，检查距离至少覆盖 `v × 延迟 + v² / (2 × 减速度)` |
 | `velocity_smoother.max_accel / max_decel` | 平移 `+0.8 / −1.2 m/s²` | 与刹车模型和底盘实测能力匹配。控制器与平滑器均为 20 Hz，串口下发 50 Hz |
@@ -802,7 +803,13 @@ g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/pb_nav2_plugins/include \
   tests/clearance_grid_test.cpp -o /tmp/sentry_clearance && /tmp/sentry_clearance
 g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/small_gicp_relocalization/include \
   tests/occupancy_search_test.cpp -o /tmp/sentry_search && /tmp/sentry_search
+g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/pb_nav2_plugins/include \
+  -Isrc/pb2025_sentry_nav/pb_omni_pid_pursuit_controller/include \
+  tests/narrow_motion_test.cpp src/pb2025_sentry_nav/pb_omni_pid_pursuit_controller/src/pid.cpp \
+  -o /tmp/sentry_motion && /tmp/sentry_motion
 ```
+
+`narrow_motion_test` 使用理想定位和简化的 20 Hz 全向运动模型，测试两种外包圆直径、直道和直角弯、五个入口横向偏移。它调用实际规划、扫掠、前视点可达性和 PID 代码，不含实车打滑、定位噪声与 ROS 调度延迟。
 
 第 5 节编译完成后，运行 ROS 插件测试和第 10 节仿真，最后再核验现场定位和停车距离。
 
