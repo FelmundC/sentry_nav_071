@@ -4,6 +4,8 @@
 
 **下位机每发一个编号，只执行一个目标。** `0` 回建图起点，`1` 去地图中心，`2` 去指定坐标，`-1` 取消。串口使用文本数字加换行。改点位看 [第 9 节](#9-实车导航与编号指令)，改车体半径、窄通道、刹车和重定位看 [第 13 节](#13-参数与环境变量)。首次使用先人工建图并保存 PGM/YAML/PCD，再启动仿真或实车导航。
 
+**从旧版更新**　这次统一了 ROS 包名与插件名，原有三个启动脚本、编号协议和地图格式不变。已有工作区请先看 [第 5.2 节](#52-后续更新代码)，避免使用旧的安装缓存。
+
 ## 目录
 
 - [1. 功能与命令速查](#1-功能与命令速查)
@@ -106,7 +108,7 @@ sudo apt install -y \
   libeigen3-dev libpcl-dev libgoogle-glog-dev libunwind-dev libapr1-dev \
   ros-humble-navigation2 ros-humble-nav2-bringup \
   ros-humble-slam-toolbox ros-humble-rviz2 \
-  ros-humble-tf-transformations ros-humble-joint-state-publisher
+  ros-humble-tf-transformations ros-humble-joint-state-publisher ros-humble-example-interfaces
 ```
 
 机器人描述需要 `xmacro` 1.2.1：
@@ -160,7 +162,17 @@ MAKEFLAGS="-j2 -l2" CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --base-paths src \
 
 ### 5.2 后续更新代码
 
-先正常退出正在运行的会话，再更新和重新编译：
+**首次切换到 `lqy` 版本时**，退出旧会话，保留 `~/sentry_maps` 和自行修改的配置。推荐在新目录克隆，用未加载旧工作区的终端按 5.1 完整编译。源码目录也已调整，沿用旧的 `build/` 和 `install/` 会让 CMake 缓存、符号链接或 ROS 包索引指向旧路径。自定义 launch、`params_file` 和脚本中的包名、`plugin` 值请对照下表更新。
+
+| ROS 包 | 用途 | 修改位置 |
+| --- | --- | --- |
+| `lqy_nav_bringup` | 实车、仿真与参数装配 | [launch](src/lqy_sentry_nav/lqy_nav_bringup/launch)、[分项参数](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params) |
+| `lqy_sentry_nav` | 编号任务、串口桥、初始定位与地图记录 | [scripts](src/lqy_sentry_nav/lqy_sentry_nav/scripts) |
+| `lqy_nav2_plugins` | 规划、代价地图和恢复行为 | [插件注册与源码](src/lqy_sentry_nav/lqy_nav2_plugins) |
+| `lqy_omni_pid_pursuit_controller` | 全向底盘跟踪控制 | [控制器](src/lqy_sentry_nav/lqy_omni_pid_pursuit_controller) |
+| `lqy_robot_description` | 车体模型与雷达安装位置 | [模型](src/lqy_robot_description) |
+
+完成此次迁移之后，日常更新前正常退出正在运行的会话，再执行以下命令。
 
 ```bash
 cd ~/sentry_nav_071
@@ -189,7 +201,7 @@ source install/setup.bash
 
 ### 6.1 MID-360 网络
 
-当前配置文件为 [mid360_user_config.json](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/mid360_user_config.json)：
+当前配置文件为 [mid360_user_config.json](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/mid360_user_config.json)：
 
 | 项目 | 当前值 |
 | --- | --- |
@@ -217,7 +229,7 @@ sudo ip link set "$LIDAR_IFACE" up
 
 ### 6.2 雷达安装外参
 
-当前机器人模型 [pb2025_sentry_robot.sdf.xmacro](src/pb2025_robot_description/resource/xmacro/pb2025_sentry_robot.sdf.xmacro) 使用：
+当前机器人模型 [lqy_sentry_robot.sdf.xmacro](src/lqy_robot_description/resource/xmacro/lqy_sentry_robot.sdf.xmacro) 使用：
 
 | 项目 | 当前值 |
 | --- | --- |
@@ -414,7 +426,7 @@ python3 tools/map_manifest.py set-start --manifest "${SENTRY_MAP_ROOT:-$HOME/sen
 ```bash
 selected="$(python3 tools/map_manifest.py select --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json")"
 mapfile -t files <<< "$selected"
-python3 src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_command_nav.py \
+python3 src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_command_nav.py \
   --config "${SENTRY_TARGET_CONFIG:-$PWD/config/navigation_targets.yaml}" --map-yaml "${files[0]}" --check
 ```
 
@@ -425,7 +437,7 @@ ros2 topic echo /app/nav_command
 ros2 topic echo /command_nav/status --qos-durability transient_local
 ```
 
-两个命令分别在已加载 ROS 环境的终端运行。`requested` 为最新编号，`active` 为尚未结束的动作所属编号，`target` 为请求的地图坐标。状态仅在发生变化时发布。
+两个命令分别在已加载 ROS 环境的终端运行。`requested` 为最新编号，`active` 为尚未结束的动作所属编号，`target` 为请求的地图坐标。状态仅在发生变化时发布。`reason` 记录等待、取消或结束的具体原因，无附加信息时为 `null`。
 
 | `state` | 含义与下一步 |
 | --- | --- |
@@ -443,7 +455,17 @@ ros2 topic echo /command_nav/status --qos-durability transient_local
 | `failed` | 导航执行失败，检查起终点、墙距、通道和定位，再换编号或重新触发 |
 | `canceled` | 动作被外部取消，等待新的请求 |
 
-编号和动作切换代码在 [rm071_command_nav.py](src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_command_nav.py)。新增普通目标只改 YAML。规划频率和重试次数在 [navigate_command.xml](src/pb2025_sentry_nav/pb2025_nav_bringup/behavior_trees/navigate_command.xml)，当前每秒重规划 3 次，失败后每隔 300 ms 最多重试 3 次。
+| `reason` | 排查方向 |
+| --- | --- |
+| `localization_no_message`、`localization_timeout`、`localization_not_ready` | 分别表示从未收到定位状态、状态更新中断、定位节点明确报告尚未就绪 |
+| `bt_navigator_state_unavailable`、`bt_navigator_<状态>`、`navigate_to_pose_unavailable` | 依次检查生命周期查询、节点是否激活、动作服务是否可用 |
+| `tf_unavailable`、`tf_stale`、`tf_in_future` | 检查 `map ← gimbal_yaw_fake` 变换是否存在、时间戳是否过旧或超前 |
+| `target_changed`、`stop_requested` | 分别表示切换编号或收到 `-1` |
+| `action_status=4/5/6` | 分别为已到达、已取消、执行失败。若 Nav2 返回错误码和说明，会附在同一条日志中。单凭 6 无法判断在哪个模块失败 |
+
+因定位等条件暂时丢失而取消时，只有 Nav2 确认取消才会重新调度原目标。若取消过程中先收到到达或失败结果，保留实际结果，持续发送同一编号不会重跑。
+
+编号和动作切换代码在 [rm071_command_nav.py](src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_command_nav.py)。新增普通目标只改 YAML。规划频率和重试次数在 [navigate_command.xml](src/lqy_sentry_nav/lqy_nav_bringup/behavior_trees/navigate_command.xml)，当前每秒重规划 3 次，失败后每隔 300 ms 最多重试 3 次。
 
 ## 10. 使用现场地图进行导航仿真
 
@@ -510,14 +532,14 @@ ROS_DOMAIN_ID=71 ros2 topic echo /sim/cmd_vel
 ```bash
 source /opt/ros/humble/setup.bash
 source ~/sentry_nav_071/install/setup.bash
-ros2 launch pb2025_nav_bringup rviz_launch.py
+ros2 launch lqy_nav_bringup rviz_launch.py
 ```
 
 默认仿真域的 RViz：
 
 ```bash
 ROS_DOMAIN_ID=71 rviz2 -d \
-  "$(ros2 pkg prefix --share pb2025_nav_bringup)/rviz/nav2_map_simulation.rviz"
+  "$(ros2 pkg prefix --share lqy_nav_bringup)/rviz/nav2_map_simulation.rviz"
 ```
 
 仅关闭当前用户的所有 RViz 窗口：
@@ -539,13 +561,13 @@ pkill -INT -x rviz2
 查看本项目启动进程：
 
 ```bash
-pgrep -af 'tools/mapping_session[.]py|ros2 launch pb2025_nav_bringup'
+pgrep -af 'tools/mapping_session[.]py|ros2 launch lqy_nav_bringup'
 ```
 
 一条命令向建图会话管理程序、实车 launch 和仿真 launch 发送正常中断请求：
 
 ```bash
-pkill -INT -f -- 'tools/mapping_session[.]py|ros2 launch pb2025_nav_bringup (rm_navigation_reality_launch[.]py|map_simulation_launch[.]py)'
+pkill -INT -f -- 'tools/mapping_session[.]py|ros2 launch lqy_nav_bringup (rm_navigation_reality_launch[.]py|map_simulation_launch[.]py)'
 ```
 
 该命令会影响当前用户下匹配这些入口的所有会话。没有匹配进程时，`pkill` 返回 1；匹配成功只表示信号已发出，还需等待节点关闭和地图保存，再检查进程。它不清理其他项目或其他方式单独启动的节点。
@@ -631,29 +653,29 @@ SENTRY_AUTO_EXPLORE=False ./start_mapping.sh
 全部 launch 参数及说明可在已编译环境中查看，此命令不启动机器人：
 
 ```bash
-ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py --show-args
-ros2 launch pb2025_nav_bringup map_simulation_launch.py --show-args
+ros2 launch lqy_nav_bringup rm_navigation_reality_launch.py --show-args
+ros2 launch lqy_nav_bringup map_simulation_launch.py --show-args
 ```
 
 建图和导航脚本管理地图、模式和目标表。直接使用 `ros2 launch` 时需显式传入 `enable_command_nav:=True target_config:=/绝对路径/navigation_targets.yaml` 才会启用编号监听。仿真脚本只接受 `use_rviz:=True/False`，其余参数使用环境变量或修改仿真配置。
 
 ### 13.3 参数文件索引
 
-在 [config/reality/params/](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/) 按功能修改参数。每个文件开头都写明用途。建图、实车导航和仿真共用这套基础配置。
+在 [config/reality/params/](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/) 按功能修改参数。每个文件开头都写明用途。建图、实车导航和仿真共用这套基础配置。
 
 | 文件 | 主要用途 | ROS 节点 |
 | --- | --- | --- |
-| [`lidar_odometry.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/lidar_odometry.yaml) | 雷达与里程计 | `livox_ros_driver2`、`point_lio`、`loam_interface`、`sensor_scan_generation` |
-| [`terrain.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/terrain.yaml) | 地形与障碍提取 | `terrain_analysis`、`terrain_analysis_ext` |
-| [`mapping.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/mapping.yaml) | 二维建图与地图读写 | `pointcloud_to_laserscan`、`slam_toolbox`、`map_server`、`map_saver` |
-| [`initial_pose.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/initial_pose.yaml) | PGM 初始定位 | `rm071_pgm_initial_pose` |
-| [`gicp.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/gicp.yaml) | 三维点云重定位 | `small_gicp_relocalization` |
-| [`costmaps.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/costmaps.yaml) | 局部与全局代价地图 | `local_costmap`、`global_costmap` |
-| [`planner.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/planner.yaml) | 全局路径规划与路径平滑 | `planner_server`、`smoother_server` |
-| [`controller.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/controller.yaml) | 局部跟踪与到点判断 | `controller_server` |
-| [`velocity.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/velocity.yaml) | 底盘速度输出 | `fake_vel_transform`、`velocity_smoother` |
-| [`behaviors.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/behaviors.yaml) | 导航行为与恢复 | `bt_navigator`、`behavior_server`、`waypoint_follower` |
-| [`teleop.yaml`](src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/teleop.yaml) | 手柄遥控 | `pb_teleop_twist_joy_node` |
+| [`lidar_odometry.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lidar_odometry.yaml) | 雷达与里程计 | `livox_ros_driver2`、`point_lio`、`loam_interface`、`sensor_scan_generation` |
+| [`terrain.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/terrain.yaml) | 地形与障碍提取 | `terrain_analysis`、`terrain_analysis_ext` |
+| [`mapping.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/mapping.yaml) | 二维建图与地图读写 | `pointcloud_to_laserscan`、`slam_toolbox`、`map_server`、`map_saver` |
+| [`initial_pose.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/initial_pose.yaml) | PGM 初始定位 | `rm071_pgm_initial_pose` |
+| [`gicp.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/gicp.yaml) | 三维点云重定位 | `small_gicp_relocalization` |
+| [`costmaps.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/costmaps.yaml) | 局部与全局代价地图 | `local_costmap`、`global_costmap` |
+| [`planner.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/planner.yaml) | 全局路径规划与路径平滑 | `planner_server`、`smoother_server` |
+| [`controller.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/controller.yaml) | 局部跟踪与到点判断 | `controller_server` |
+| [`velocity.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/velocity.yaml) | 底盘速度输出 | `fake_vel_transform`、`velocity_smoother` |
+| [`behaviors.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/behaviors.yaml) | 导航行为与恢复 | `bt_navigator`、`behavior_server`、`waypoint_follower` |
+| [`teleop.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/teleop.yaml) | 手柄遥控 | `lqy_teleop_twist_joy_node` |
 
 **改完参数后**，已完成第 5 节首次编译的工作区只需重新编译启动包。即使用了 `--symlink-install`，也要执行这一步并重启对应的导航或建图进程。
 
@@ -661,20 +683,20 @@ ros2 launch pb2025_nav_bringup map_simulation_launch.py --show-args
 cd ~/sentry_nav_071
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-colcon build --base-paths src --packages-select pb2025_nav_bringup --symlink-install
+colcon build --base-paths src --packages-select lqy_nav_bringup --symlink-install
 source install/setup.bash
 # 查看本次编译生成的完整配置
-less "$(ros2 pkg prefix --share pb2025_nav_bringup)/config/reality/nav2_params.yaml"
+less "$(ros2 pkg prefix --share lqy_nav_bringup)/config/reality/nav2_params.yaml"
 ```
 
-构建时，[合并脚本](src/pb2025_sentry_nav/pb2025_nav_bringup/tools/compose_nav_params.py) 按文件名字母顺序读取该目录下的 `*.yaml`。每个顶层节点完整放在一个文件中，重名会报出冲突文件。新增或删除文件后重新编译即可。旧路径 `config/reality/nav2_params.yaml` 只用于安装后的兼容入口，直接修改生成文件会在下次构建时被覆盖。
+构建时，[合并脚本](src/lqy_sentry_nav/lqy_nav_bringup/tools/compose_nav_params.py) 按文件名字母顺序读取该目录下的 `*.yaml`。每个顶层节点完整放在一个文件中，重名会报出冲突文件。新增或删除文件后重新编译即可。旧路径 `config/reality/nav2_params.yaml` 只用于安装后的兼容入口，直接修改生成文件会在下次构建时被覆盖。
 
 以下配置独立加载，不会合并进基础参数。
 
 - [目标编号](config/navigation_targets.yaml) 对应下位机的目标命令，见第 9 节。
-- [仿真覆盖](src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml) 只在仿真时覆盖模拟扫描、代价地图观测源和速度话题。
-- [自主探索](src/pb2025_sentry_nav/pb2025_nav_bringup/config/common/explore_params.yaml) 用于可选的探索模式。
-- [机器人模型](src/pb2025_robot_description/params/robot_description.yaml) 设置关节和坐标变换的发布频率。雷达外参见第 6 节。
+- [仿真覆盖](src/lqy_sentry_nav/lqy_nav_bringup/config/simulation/nav2_overlay.yaml) 只在仿真时覆盖模拟扫描、代价地图观测源和速度话题。
+- [自主探索](src/lqy_sentry_nav/lqy_nav_bringup/config/common/explore_params.yaml) 用于可选的探索模式。
+- [机器人模型](src/lqy_robot_description/params/robot_description.yaml) 设置关节和坐标变换的发布频率。雷达外参见第 6 节。
 
 ### 13.4 车体、窄通道和速度
 
@@ -703,6 +725,8 @@ less "$(ros2 pkg prefix --share pb2025_nav_bringup)/config/reality/nav2_params.y
 | `velocity_smoother.max_accel / max_decel` | 平移 `+0.8 / −1.2 m/s²` | 与刹车模型和底盘实测能力匹配。控制器与平滑器均为 20 Hz，串口下发 50 Hz |
 | `controller_server.failure_tolerance`、`progress_checker.required_movement_radius / movement_time_allowance` | `3 s`、`0.10 m / 25 s` | 控制短时失败和长时间无进展的判断 |
 
+在线调整 `FollowPath` 的平移与旋转 PID 增益会直接更新控制器。新目标会清除前一次的积分和微分历史。Nav2 下发的绝对限速或百分比限速会约束平移速度。要永久保留增益，请写到 [controller.yaml](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/controller.yaml) 后重新生成参数。
+
 **0.70 米通道示例**　圆形车体直径 0.60 m，居中每侧有 5 cm，扣除每侧 2 cm 净空后只剩 3 cm。默认直径 0.64 m 时每侧只剩 1 cm。条件为地图有效宽度严格大于 `2 × (外包圆半径 + 净空)`，且有连续可走的中心轨迹。矩形底盘只知道车宽时不能直接把半宽当外包圆半径。当前算法使用外包圆，不能保证长方形车靠固定朝向挤过小于外包圆直径的通道。
 
 全局 A* 同时搜索格心和格线。5 cm 原图上按 2.5 cm 间距找车心，墙仍按原始占用格的边界计算。253 禁止车心进入，254、255 和地图外均不可通过。低于 253 的膨胀成本只影响偏好，允许两侧软膨胀带重叠。禁斜穿墙角，不挪动终点，不复用已失效路线。局部控制按圆形车体沿当前速度和前视方向的扫掠范围检查，并按可用距离限制速度。若实测误差超过剩余空间，先调整建图、定位或车速，不应虚填更小车体。
@@ -721,6 +745,10 @@ less "$(ros2 pkg prefix --share pb2025_nav_bringup)/config/reality/nav2_params.y
 `enable_pgm_initial_pose:=False` 时需要在 RViz 手动给出实际初始位姿。下位机编号从 `nav_command_topic:=/app/nav_command` 接入。保持 `mcu_serial_read_mode:=line mcu_line_numeric_mode:=command`，现有二进制状态模式不会下发编号目标。串口速度超时默认 0.5 s，断线重试间隔 1 s，在 `rm071_mcu_serial_receiver.py` 的 `cmd_vel_timeout_sec / reconnect_interval_sec` 声明处修改。
 
 可选的 [systemd 模板](deploy/systemd/sentry-navigation.service) 只启动监听，不预设目标。使用前按机器修改 `User/Group`、工程路径、`HOME`、`ROS_DOMAIN_ID`、串口及显示会话的环境变量。启动前的 [检查脚本](tools/wait_boot_ready.sh) 使用 `xdpyinfo`，默认 `SENTRY_BOOT_WAIT_SEC=90`。无桌面模式需设 `SENTRY_USE_RVIZ=False` 并移除模板中等待桌面的 `ExecStartPre`。仓库不会自动安装该服务。
+
+新版删除了没有参与决策的 `coarse_direct_*` 四项以及 `coarse_max_translation_jump`、`coarse_max_yaw_jump_rad`。全局搜索通过初始多帧确认决定是否接受定位，连续跟踪的跳变限制仍由 `max_translation_jump` 和 `max_yaw_jump_rad` 控制。
+
+`Rejected` 日志会标出初始定位、跟踪或恢复阶段，并给出首个不通过的指标。`low_inlier_ratio` 和 `high_mean_error` 分别对应内点比例过低和平均误差过高，`translation_jump` 和 `yaw_jump` 表示位移或航向跳变超限，`not_converged` 和 `non_finite_result` 表示配准未收敛或数值异常。
 
 ## 14. 运行状态检查与故障排查
 
@@ -760,12 +788,15 @@ ros2 lifecycle get /controller_server
 ```bash
 ros2 action list -t
 ros2 topic hz /plan
+ros2 topic echo /cmd_vel_controller
 ros2 topic echo /cmd_vel_nav2_result
 ros2 topic echo /cmd_vel
 ros2 topic echo /mcu/cmd_vel_effective
 ```
 
-从上到下分别检查导航动作、规划路径、平滑后的导航速度、转换后的底盘速度，以及串口桥补偿/超时处理后准备下发的有效速度。`/mcu/cmd_vel_effective` 有值不代表下位机已经接收或电机已经执行，还需结合串口日志和底盘反馈。
+实车的独立进程模式和组件模式使用相同的速度链路。控制器和恢复动作先发布到 `/cmd_vel_controller`，速度平滑后进入 `/cmd_vel_nav2_result`，坐标转换后输出 `/cmd_vel`。独立的 `/cmd_spin` 接口沿用 `example_interfaces/msg/Float32`。
+
+串口桥仅在串口写入接口报告写满 15 字节后发布 `/mcu/cmd_vel_effective`。该话题表示主机侧完成写入，下位机是否接收、电机是否执行仍需看底盘反馈。
 
 串口占用与内核最近记录：
 
@@ -791,6 +822,8 @@ journalctl -k -n 50 --no-pager
 | 收到指令仍空闲 | 核对 `/app/nav_command`、行尾 LF、`mcu_line_numeric_mode`，确认串口与监听节点已启动 |
 | `missing_home` | 按第 9 节给旧地图补录建图起点，或直接为 0 号填固定坐标 |
 | `Insufficient clearance` 或 `No connected route` | 检查目标是否落墙、车心是否在未知区、两张代价地图的净空和车体半径，确认原图通道宽度 |
+| 初始定位超时 | `No point clouds` 表示没收到点云，`usable` 表示可用帧数不足，`no subscriber` 表示初始位姿接收端还未连接 |
+| 重定位正在等待多帧确认 | 本帧候选已进入确认流程，等待后续匹配结果。若出现拒绝日志，再看该条日志中给出的拒绝原因 |
 | 编号任务一直等待 | 检查点云、`localization_ready`、Nav2 生命周期与新鲜 TF；必要时在 RViz 指定实际初始位姿 |
 | 规划了路线但没有运动 | 沿速度话题逐段检查，再检查串口、最低有效速度、底盘状态及定位是否暂停 |
 | 点云与地图歪斜或相差 180° | 核对使用的配套地图、雷达外参和初始位姿；在 RViz 确认实际位置与朝向后重新给初始位姿 |
@@ -809,19 +842,20 @@ journalctl -k -n 50 --no-pager
 | `start_navigation.sh` | 自动选图并执行编号实车导航 |
 | `start_navigation_sim.sh` | 自动选图并启动独立域的导航仿真 |
 | `config/navigation_targets.yaml` | 编号与目标的对应表 |
-| `src/pb2025_sentry_nav/pb_nav2_plugins/include/pb_nav2_plugins/planners/clearance_grid.hpp` | 半格 A*、圆形扫掠检查和制动限速 |
-| `src/pb2025_sentry_nav/pb_omni_pid_pursuit_controller/src/omni_pid_pursuit_controller.cpp` | 全向跟踪、弯道前视与限速 |
+| `src/lqy_sentry_nav/lqy_nav2_plugins/include/lqy_nav2_plugins/planners/clearance_grid.hpp` | 半格 A*、圆形扫掠检查和制动限速 |
+| `src/lqy_sentry_nav/lqy_omni_pid_pursuit_controller/src/omni_pid_pursuit_controller.cpp` | 全向跟踪、弯道前视与限速 |
+| `tools/sentry_session.sh` | 实车与仿真共用的环境加载、地图选择和参数检查 |
 | `tools/check_mapping.py` | 建图安装环境预检查 |
 | `tools/mapping_session.py` | 管理建图子进程、转发正常停止信号、等待保存 |
 | `tools/map_manifest.py` | 校验、登记和选择成套地图 |
-| `src/pb2025_sentry_nav/pb2025_nav_bringup/launch/` | 实车与仿真启动文件 |
-| `src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/params/` | 建图、重定位和导航的参数源文件，见第 13.3 节 |
-| `src/pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_overlay.yaml` | 仿真覆盖参数 |
-| `src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/` | 地图记录、编号任务、串口桥、初始位姿等辅助程序 |
-| `src/pb2025_sentry_nav/small_gicp_relocalization/` | 修改后的重定位程序 |
+| `src/lqy_sentry_nav/lqy_nav_bringup/launch/` | 实车与仿真启动文件 |
+| `src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/` | 建图、重定位和导航的参数源文件，见第 13.3 节 |
+| `src/lqy_sentry_nav/lqy_nav_bringup/config/simulation/nav2_overlay.yaml` | 仿真覆盖参数 |
+| `src/lqy_sentry_nav/lqy_sentry_nav/scripts/` | 地图记录、编号任务、串口桥、初始位姿等辅助程序 |
+| `src/lqy_sentry_nav/small_gicp_relocalization/` | 修改后的重定位程序 |
 | `small_gicp/` | 固定版本的配准库，由重定位包一起编译 |
 | `src/nav2_loopback_sim/` | Nav2 运动学仿真器的 Humble 适配版本 |
-| `src/pb2025_robot_description/` | 机器人与雷达安装模型 |
+| `src/lqy_robot_description/` | 机器人与雷达安装模型 |
 | `tests/` | 不依赖运行中的机器人节点的回归检查 |
 
 ### 15.2 离线回归测试
@@ -833,18 +867,18 @@ cd ~/sentry_nav_071
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-检查范围包括 launch 配置、地图保存与校验、入口参数、指令状态机、重定位几何和仿真运动/扫描。Linux 下还会运行 Bash 与停止信号相关测试；Windows 下的部分检查会因平台不支持而跳过。
+检查范围包括包名和插件注册、launch 配置、地图保存与校验、入口参数、指令切换与取消、短写处理、定位超时诊断、重定位几何和仿真运动/扫描。Linux 下还会运行 Bash 与停止信号相关测试；Windows 下的部分检查会因平台不支持而跳过。
 
 不依赖 ROS 的 C++17 测试可以单独编译。它们覆盖 0.70 m 通道、偏置入口、直角弯、过窄拒绝、障碍变化后的重规划、刹车函数和三维占用打分。
 
 ```bash
-g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/pb_nav2_plugins/include \
+g++ -std=c++17 -O2 -Isrc/lqy_sentry_nav/lqy_nav2_plugins/include \
   tests/clearance_grid_test.cpp -o /tmp/sentry_clearance && /tmp/sentry_clearance
-g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/small_gicp_relocalization/include \
+g++ -std=c++17 -O2 -Isrc/lqy_sentry_nav/small_gicp_relocalization/include \
   tests/occupancy_search_test.cpp -o /tmp/sentry_search && /tmp/sentry_search
-g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/pb_nav2_plugins/include \
-  -Isrc/pb2025_sentry_nav/pb_omni_pid_pursuit_controller/include \
-  tests/narrow_motion_test.cpp src/pb2025_sentry_nav/pb_omni_pid_pursuit_controller/src/pid.cpp \
+g++ -std=c++17 -O2 -Isrc/lqy_sentry_nav/lqy_nav2_plugins/include \
+  -Isrc/lqy_sentry_nav/lqy_omni_pid_pursuit_controller/include \
+  tests/narrow_motion_test.cpp src/lqy_sentry_nav/lqy_omni_pid_pursuit_controller/src/pid.cpp \
   -o /tmp/sentry_motion && /tmp/sentry_motion
 ```
 
@@ -853,7 +887,7 @@ g++ -std=c++17 -O2 -Isrc/pb2025_sentry_nav/pb_nav2_plugins/include \
 第 5 节编译完成后，运行 ROS 插件测试和第 10 节仿真，最后再核验现场定位和停车距离。
 
 ```bash
-colcon test --base-paths src --packages-select pb_nav2_plugins \
+colcon test --base-paths src --packages-select lqy_nav2_plugins \
   --ctest-args -R 'test_(intensity_voxel_layer|inflation_escape_planner)' --output-on-failure
 colcon test-result --verbose
 ```
@@ -864,6 +898,6 @@ colcon test-result --verbose
 
 `small_gicp/` 固定于原 MiniPC 使用的版本 `78f2e7a221720625eb95271ad9da21a04fb77f86`。仿真器来自 Nav2 `1.3.14`，上游提交 `58e4019eb149ed4387938d9cd13f38659b86f754`，来源与本地适配见 [仿真包说明](src/nav2_loopback_sim/README.md)。
 
-各第三方代码和资源的版权、许可证保留在原目录，包括 [导航代码许可](src/pb2025_sentry_nav/LICENSE)、[探索代码许可](src/m-explore/LICENSE)、[仿真代码许可](src/nav2_loopback_sim/LICENSE) 和 [small_gicp 许可](small_gicp/LICENSE)。
+各第三方代码和资源的版权、许可证保留在原目录，包括 [导航代码许可](src/lqy_sentry_nav/LICENSE)、[探索代码许可](src/m-explore/LICENSE)、[仿真代码许可](src/nav2_loopback_sim/LICENSE) 和 [small_gicp 许可](small_gicp/LICENSE)。
 
 首次上车仍需逐项验证速度方向、串口超时停车、外参、足迹、制动距离、避障和重定位。软件检查或仿真通过不等于比赛场地的实车验证，实际底盘调试需保留独立可用的急停。

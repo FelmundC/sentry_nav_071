@@ -189,7 +189,7 @@ def main():
             print(yaml_path)
             print(pcd_path)
     except (OSError, ValueError, KeyError, IndexError, TypeError, yaml.YAMLError) as exc:
-        print(f"Map validation failed: {exc}", file=sys.stderr)
+        print(f"Map {args.command} failed ({args.manifest}): {exc}", file=sys.stderr)
         return 1
     return 0
 

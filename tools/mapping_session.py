@@ -56,7 +56,7 @@ def run_session(command, manifest_path, yaml_path, pcd_path):
         try:
             record_map(manifest_path, yaml_path, pcd_path)
         except (OSError, ValueError, KeyError, IndexError, TypeError, yaml.YAMLError) as exc:
-            report(f"Map files are incomplete; previous map remains selected: {exc}", sys.stderr)
+            report(f"Could not validate or register the new map; previous selection unchanged: {exc}", sys.stderr)
             return 1
         report(f"Map saved: {yaml_path}\nPoint cloud saved: {pcd_path}")
         report("The next navigation or simulation start will use this validated map.")

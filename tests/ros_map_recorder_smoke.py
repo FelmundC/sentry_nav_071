@@ -22,7 +22,7 @@ import yaml
 def main():
     if "ROS_DOMAIN_ID" not in os.environ:
         raise RuntimeError("Set an isolated ROS_DOMAIN_ID before running this test")
-    executable = Path(get_package_prefix("pb2025_sentry_nav")) / "lib/pb2025_sentry_nav/rm071_map_recorder.py"
+    executable = Path(get_package_prefix("lqy_sentry_nav")) / "lib/lqy_sentry_nav/rm071_map_recorder.py"
     with tempfile.TemporaryDirectory(prefix="rm071_map_smoke_") as directory:
         path = Path(directory) / "map.yaml"
         rclpy.init()

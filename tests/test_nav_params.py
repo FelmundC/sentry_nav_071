@@ -4,10 +4,11 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+import xml.etree.ElementTree as ET
 
 import yaml
 
-BRINGUP = Path(__file__).resolve().parents[1] / "src/pb2025_sentry_nav/pb2025_nav_bringup"
+BRINGUP = Path(__file__).resolve().parents[1] / "src/lqy_sentry_nav/lqy_nav_bringup"
 sys.path.insert(0, str(BRINGUP / "tools"))
 from compose_nav_params import compose
 
@@ -24,13 +25,23 @@ class NavParamsTest(unittest.TestCase):
             small_gicp_relocalization pointcloud_to_laserscan slam_toolbox bt_navigator
             controller_server local_costmap global_costmap map_server map_saver
             planner_server smoother_server behavior_server waypoint_follower
-            velocity_smoother pb_teleop_twist_joy_node
+            velocity_smoother lqy_teleop_twist_joy_node
         """
         self.assertTrue(set(expected.split()) <= params.keys())
-        self.assertIn("$(find-pkg-share pb2025_nav_bringup)",
+        self.assertIn("$(find-pkg-share lqy_nav_bringup)",
                       params["livox_ros_driver2"]["ros__parameters"]["user_config_path"])
         self.assertIn("<robot_namespace>", str(params["local_costmap"]))
         self.assertIn("<robot_namespace>", str(params["global_costmap"]))
+
+    def test_configured_navigation_plugins_are_registered(self):
+        plugins = {c.get("name", c.get("type")) for xml in BRINGUP.parent.glob("lqy_*/*.xml")
+                   for c in ET.parse(xml).iter("class")}
+        params = yaml.safe_load(compose(BRINGUP / "config/reality/params"))
+        for server, key in (("planner_server", "GridBased"), ("controller_server", "FollowPath")):
+            self.assertIn(params[server]["ros__parameters"][key]["plugin"], plugins)
+        for name in ("local_costmap", "global_costmap"):
+            layers = params[name][name]["ros__parameters"]
+            self.assertIn(layers["intensity_voxel_layer"]["plugin"], plugins)
 
     def test_duplicate_node_reports_both_files(self):
         with TemporaryDirectory() as tmp:

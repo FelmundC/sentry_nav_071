@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "src/pb2025_sentry_nav/pb2025_sentry_nav/scripts"
+SCRIPTS = ROOT / "src/lqy_sentry_nav/lqy_sentry_nav/scripts"
 
 
 def load_file(name, path):
@@ -170,7 +170,7 @@ class MappingReadinessTest(unittest.TestCase):
         self.assertEqual(sent, [])
 
     def test_completed_map_keeps_flowing_to_navigation(self):
-        launch = ROOT / "src/pb2025_sentry_nav/pb2025_nav_bringup/launch/rm_navigation_reality_launch.py"
+        launch = ROOT / "src/lqy_sentry_nav/lqy_nav_bringup/launch/rm_navigation_reality_launch.py"
         tree = ast.parse(launch.read_text(encoding="utf-8"))
         call = next(node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
                     and any(isinstance(target, ast.Name) and target.id == "start_valid_map_filter_node"

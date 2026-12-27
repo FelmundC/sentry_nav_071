@@ -6,11 +6,25 @@
 #include <cassert>
 #include <iostream>
 
-#include "pb_nav2_plugins/planners/clearance_grid.hpp"
-#include "pb_omni_pid_pursuit_controller/pid.hpp"
-using pb_nav2_plugins::ClearanceGrid;
+#include "lqy_nav2_plugins/planners/clearance_grid.hpp"
+#include "lqy_omni_pid_pursuit_controller/pid.hpp"
+using lqy_nav2_plugins::ClearanceGrid;
 using P = ClearanceGrid::Point;
 int main() {
+  PID test;
+  test.output_min = -2.;
+  test.output_max = 2.;
+  test.kp = 1.;
+  assert(test.calculate(1., .05, 1.) == 1.);
+  test.kp = .5;
+  assert(test.calculate(1., .05, 1.) == .5);
+  test.output_max = .25;
+  assert(test.calculate(1., .05, 1.) == .25);
+  test.reset();
+  test.kp = 0.;
+  test.ki = 1.;
+  assert(test.calculate(10., .05, .1) == .1);
+  assert(test.calculate(-10., .05, .1) == -.1);
   constexpr int width = 90, height = 70;
   for (bool turn : {false, true})
     for (double r : {.30, .32})
@@ -34,7 +48,10 @@ int main() {
         P p{.411, 1.1 + offset}, goal = turn ? P{2.75, 2.98} : P{3.95, 1.1};
         double vx = 0, vy = 0;
         constexpr double dt = .05;
-        PID pid(dt, 1.5, -1.5, 4., 0., 0.);
+        PID pid;
+        pid.kp = 4.;
+        pid.output_min = -1.5;
+        pid.output_max = 1.5;
         std::vector<P> path;
         double maxerr = 0;
         int tick = 0;
@@ -75,12 +92,12 @@ int main() {
               const auto ray = local.ray(p, a, 1.5);
               if (local.canPursue(p, a, dist(carrot), l, .007, ray)) {
                 const double request =
-                    std::max(0., pid.calculate(dist(carrot), 0.));
+                    std::max(0., pid.calculate(dist(carrot), dt, 1.));
                 const double approach =
                     std::max(.30, request * std::min(1., dist(goal)));
                 w = std::min(
                     {.40, request, approach,
-                     pb_nav2_plugins::brakingSpeed(
+                     lqy_nav2_plugins::brakingSpeed(
                          std::min(ray.distance, dist(goal) - .15), 1.2, .2)});
                 break;
               }

@@ -16,7 +16,7 @@ def main():
     if "ROS_DOMAIN_ID" not in os.environ:
         raise RuntimeError("Set an isolated ROS_DOMAIN_ID before running this test")
     process = subprocess.Popen(
-        ["ros2", "launch", "pb2025_nav_bringup", "robot_state_publisher_launch.py"],
+        ["ros2", "launch", "lqy_nav_bringup", "robot_state_publisher_launch.py"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
     )
     rclpy.init()

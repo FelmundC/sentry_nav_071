@@ -24,7 +24,7 @@ def load_module(name, path):
 
 
 recorder = load_module("map_recorder", ROOT /
-                       "src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_map_recorder.py")
+                       "src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_map_recorder.py")
 manifest = load_module("map_manifest", ROOT / "tools/map_manifest.py")
 
 

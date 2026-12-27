@@ -34,7 +34,7 @@ EXECUTABLES = {
     "nav2_waypoint_follower": "waypoint_follower",
     "nav2_velocity_smoother": "velocity_smoother",
     "nav2_lifecycle_manager": "lifecycle_manager",
-    "pb2025_sentry_nav": "rm071_map_recorder.py",
+    "lqy_sentry_nav": "rm071_map_recorder.py",
 }
 
 
@@ -49,14 +49,14 @@ def check(map_root):
         path = Path(get_package_prefix(package)) / "lib" / package / executable
         if not path.is_file() or not os.access(path, os.X_OK):
             raise RuntimeError(f"Missing executable: {path}; rebuild/install dependencies and source install/setup.bash")
-    bringup = Path(get_package_share_directory("pb2025_nav_bringup"))
+    bringup = Path(get_package_share_directory("lqy_nav_bringup"))
     for name in ("config/reality/nav2_params.yaml", "config/reality/mid360_user_config.json",
                  "config/common/explore_params.yaml"):
         if not (bringup / name).is_file():
             raise RuntimeError(f"Missing configuration: {bringup / name}")
     macro = XMLMacro4sdf()
-    macro.set_xml_file(str(Path(get_package_share_directory("pb2025_robot_description")) /
-                           "resource/xmacro/pb2025_sentry_robot.sdf.xmacro"))
+    macro.set_xml_file(str(Path(get_package_share_directory("lqy_robot_description")) /
+                           "resource/xmacro/lqy_sentry_robot.sdf.xmacro"))
     macro.generate()
     generator = UrdfGenerator()
     generator.parse_from_sdf_string(macro.to_string())

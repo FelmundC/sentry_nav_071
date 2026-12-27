@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_sim_startup.py"
+SCRIPT = ROOT / "src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_sim_startup.py"
 
 
 class SimulationStartupTest(unittest.TestCase):

@@ -16,7 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SIM = ROOT / "src/nav2_loopback_sim/nav2_loopback_sim"
-BRINGUP = ROOT / "src/pb2025_sentry_nav/pb2025_nav_bringup"
+BRINGUP = ROOT / "src/lqy_sentry_nav/lqy_nav_bringup"
 sys.path.insert(0, str(BRINGUP / "tools"))
 from compose_nav_params import compose
 

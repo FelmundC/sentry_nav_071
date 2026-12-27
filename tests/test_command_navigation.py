@@ -11,11 +11,11 @@ import xml.etree.ElementTree as ET
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "src/pb2025_sentry_nav"
-NAV = BASE / "pb2025_nav_bringup"
+BASE = ROOT / "src/lqy_sentry_nav"
+NAV = BASE / "lqy_nav_bringup"
 sys.path.insert(0, str(NAV / "tools"))
 from compose_nav_params import compose
-sys.path.insert(0, str(BASE / "pb2025_sentry_nav/scripts"))
+sys.path.insert(0, str(BASE / "lqy_sentry_nav/scripts"))
 from rm071_command_nav import CommandRouter, load_targets
 
 
@@ -71,7 +71,7 @@ class CommandTest(unittest.TestCase):
         self.router.command("-1")
         self.router.tick(True)
         self.finish(5)
-        self.assertEqual(self.events[-1], ("idle", None, None))
+        self.assertEqual(self.events[-1], ("idle", None, None, None))
 
     def test_unrecognized_input_does_not_cancel_or_retarget(self):
         self.router.command("0")
@@ -111,6 +111,35 @@ class CommandTest(unittest.TestCase):
         self.response.set_result(Mock(accepted=False))
         self.router.tick(True)
         self.assertEqual(self.events[-1][0], "rejected")
+
+    def test_wait_reason_changes_without_repeating_identical_logs(self):
+        self.router.command("1")
+        self.router.tick(False, "localization_not_ready")
+        self.router.tick(False, "localization_not_ready")
+        self.router.tick(False, "tf_stale")
+        self.assertEqual([e[3] for e in self.events if e[0] == "waiting_ready"],
+                         ["localization_not_ready", "tf_stale"])
+
+    def test_arrival_while_canceling_does_not_send_goal_twice(self):
+        self.router.command("1")
+        self.router.tick(True)
+        self.accept()
+        self.router.tick(False, "tf_stale")
+        self.finish(4)
+        self.router.tick(True)
+        self.assertEqual(self.events[-1], ("arrived", "1", None, "action_status=4"))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_abort_reports_nav2_error_without_replaying(self):
+        self.router.command("2")
+        self.router.tick(True)
+        self.accept()
+        self.router.tick(False, "localization_timeout")
+        self.result.set_result(SimpleNamespace(status=6, result=SimpleNamespace(
+            error_code=42, error_msg="path blocked")))
+        self.router.tick(True)
+        self.assertEqual(self.events[-1], ("failed", "2", None, "action_status=6 error_code=42 path blocked"))
+        self.assertEqual(len(self.calls), 1)
 
     def test_mapping_start_and_map_center_are_independent(self):
         with TemporaryDirectory() as d:

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_mcu_serial_receiver.py"
+SCRIPT = ROOT / "src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_mcu_serial_receiver.py"
 
 
 def twist():
@@ -66,6 +66,34 @@ class McuSerialProtocolTest(unittest.TestCase):
         node._handle_line(b"1\n")
         self.assertEqual([c.args[0] for c in node._publish_command.call_args_list],
                          ["1", "2", "0", "-1"])
+
+    def test_short_write_cannot_publish_effective_velocity(self):
+        node = self.receiver()
+        node.get_logger = Mock()
+        node.port = "/dev/test"
+        node.ser.write.side_effect = None
+        node.ser.write.return_value = 6
+        node._send_current_cmd()
+        self.assertIsNone(node.ser)
+        node.effective_cmd_pub.publish.assert_not_called()
+        self.assertIn("6/15", node.get_logger().warning.call_args.args[0])
+
+    def test_status_mode_cannot_forward_bad_status_as_command(self):
+        node = self.receiver()
+        node.get_logger = Mock()
+        node.line_numeric_mode = "status"
+        node._publish_command, node._publish_status = Mock(), Mock()
+        for line in ("not_hex", "FFFFFFFFF", "10"):
+            node._handle_line_text(line)
+        node._publish_status.assert_called_once_with(16)
+        node._publish_command.assert_not_called()
+
+    def test_binary_status_is_little_endian(self):
+        node = self.receiver()
+        node.rx_buffer, node._publish_status = bytearray(), Mock()
+        node._handle_binary(b"\x00\x5a\x34")
+        node._handle_binary(b"\x12")
+        node._publish_status.assert_called_once_with(0x1234)
 
     def test_braking_speed_reaches_the_wire_unchanged(self):
         node = self.receiver()

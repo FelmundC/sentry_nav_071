@@ -12,7 +12,7 @@ from scipy import fft, ndimage, spatial
 
 
 SCRIPT = (Path(__file__).resolve().parents[1] /
-          "src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_pgm_initial_pose.py")
+          "src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_pgm_initial_pose.py")
 
 
 def load_matching_methods():
@@ -136,6 +136,7 @@ class RelocalizationRetryTest(unittest.TestCase):
         exec(compile(module, str(SCRIPT), "exec"), scope)
         self.node = scope["RetryMethods"]()
         for key, value in dict(clouds=[], scan_frame="odom", solve_started=False,
+                               received_scans=0, waiting_for_subscriber=False,
                                finished=False, succeeded=False, retry_at=None, attempt=1,
                                started_at=0.0, wait_timeout_sec=15.0, retry_on_failure=True,
                                retry_delay_sec=3.0, input_topic="/registered_scan",
@@ -143,6 +144,19 @@ class RelocalizationRetryTest(unittest.TestCase):
             setattr(self.node, key, value)
         self.node.get_logger = lambda: types.SimpleNamespace(
             info=Mock(), warn=Mock(), error=Mock())
+
+    def test_pgm_wait_reports_the_actual_blocker(self):
+        node = self.node
+        self.now = 20.
+        node.initial_pose_pub = types.SimpleNamespace(topic_name="/initialpose")
+        node.clouds = [None] * 3
+        node._failed_attempt = Mock()
+        for count, waiting, message in [(0, False, "No point clouds"),
+                                        (9, True, "no subscriber on /initialpose"),
+                                        (9, False, "usable 3/5")]:
+            node.received_scans, node.waiting_for_subscriber = count, waiting
+            node._check_timeout()
+            self.assertIn(message, node._failed_attempt.call_args.args[0])
 
     def test_low_confidence_retries_fresh_scans_without_finishing(self):
         self.node.clouds = [np.ones((1, 3))]
@@ -174,6 +188,7 @@ class RelocalizationRetryTest(unittest.TestCase):
 
     def test_missing_scans_retry_resets_collection_deadline(self):
         self.now = 16.0
+        self.node.received_scans = 1
         self.node.clouds = [np.ones((1, 3))]
         self.node._check_timeout()
         self.assertEqual(self.node.retry_at, 19.0)

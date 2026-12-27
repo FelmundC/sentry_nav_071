@@ -2,9 +2,6 @@
 set -eo pipefail
 
 WORKSPACE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-ROS_SETUP="${SENTRY_ROS_SETUP:-/opt/ros/humble/setup.bash}"
-INSTALL_SETUP="${SENTRY_INSTALL_SETUP:-$WORKSPACE/install/setup.bash}"
-MAP_ROOT="${SENTRY_MAP_ROOT:-$HOME/sentry_maps}"
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   echo "Usage: ./start_mapping.sh [--check] [name:=value ...]"
@@ -26,25 +23,12 @@ for arg in "$@"; do
   esac
 done
 
-if [[ ! -r "$ROS_SETUP" || ! -r "$INSTALL_SETUP" ]]; then
-  echo "ROS or workspace setup is missing. Build the workspace first." >&2
-  exit 2
-fi
-source "$ROS_SETUP"
-source "$INSTALL_SETUP"
-set -u
-
+source "$WORKSPACE/tools/sentry_session.sh"
 if (( check_only )); then
   exec python3 "$WORKSPACE/tools/check_mapping.py" --map-root "$MAP_ROOT"
 fi
 
-mkdir -p -- "$MAP_ROOT"
-MAP_ROOT="$(cd -- "$MAP_ROOT" && pwd)"
-exec 9>"$MAP_ROOT/.navigation.lock"
-if ! flock -n 9; then
-  echo "Another mapping or navigation session is already running." >&2
-  exit 2
-fi
+lock_sentry_session
 
 SESSION="$(mktemp -d "$MAP_ROOT/map_$(date +%Y%m%d_%H%M%S)_XXXXXX")"
 MAP_YAML="$SESSION/map.yaml"
@@ -54,7 +38,7 @@ echo "Press Ctrl+C once and wait for PGM/YAML and PCD to finish saving."
 
 exec python3 "$WORKSPACE/tools/mapping_session.py" \
   --manifest "$MAP_ROOT/latest.json" --map "$MAP_YAML" --pcd "$MAP_PCD" -- \
-  ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
+  ros2 launch lqy_nav_bringup rm_navigation_reality_launch.py \
   mode:=mapping use_robot_state_pub:=True \
   use_rviz:="${SENTRY_USE_RVIZ:-True}" \
   enable_auto_explore:="${SENTRY_AUTO_EXPLORE:-False}" \

@@ -11,4 +11,4 @@ __pycache__/
 *.bak*
 *.before_*
 .vscode/
-/src/pb2025_sentry_nav/point_lio/Log/*.txt
+/src/lqy_sentry_nav/point_lio/Log/*.txt

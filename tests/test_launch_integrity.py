@@ -8,8 +8,8 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NAV = ROOT / "src/pb2025_sentry_nav"
-LAUNCH = NAV / "pb2025_nav_bringup/launch/rm_navigation_reality_launch.py"
+NAV = ROOT / "src/lqy_sentry_nav"
+LAUNCH = NAV / "lqy_nav_bringup/launch/rm_navigation_reality_launch.py"
 
 
 class LaunchIntegrityTest(unittest.TestCase):
@@ -42,7 +42,7 @@ class LaunchIntegrityTest(unittest.TestCase):
         self.assertEqual(configurations - declared, set())
 
     def test_installed_local_scripts_exist(self):
-        package = NAV / "pb2025_sentry_nav"
+        package = NAV / "lqy_sentry_nav"
         cmake = (package / "CMakeLists.txt").read_text(encoding="utf-8")
         scripts = re.findall(r"\bscripts/([\w.]+\.py)", cmake)
         self.assertTrue(scripts)
@@ -54,19 +54,33 @@ class LaunchIntegrityTest(unittest.TestCase):
                 continue
             values = {kw.arg: kw.value.value for kw in node.keywords
                       if isinstance(kw.value, ast.Constant)}
-            if values.get("package") == "pb2025_sentry_nav":
+            if values.get("package") == "lqy_sentry_nav":
                 self.assertIn(values.get("executable"), scripts)
 
     def test_ros_package_names_are_unique(self):
         names = [ET.parse(path).getroot().findtext("name")
                  for path in (ROOT / "src").rglob("package.xml")]
         self.assertEqual(len(names), len(set(names)))
-        for required in ("explore_lite", "pb2025_nav_bringup", "point_lio",
+        for required in ("explore_lite", "lqy_nav_bringup", "point_lio", "lqy_robot_description",
+                         "lqy_sentry_nav", "lqy_nav2_plugins", "lqy_omni_pid_pursuit_controller",
                          "small_gicp_relocalization", "livox_ros_driver2"):
             self.assertIn(required, names)
 
+    def test_local_package_and_plugin_install_names(self):
+        for manifest in (ROOT / "src").rglob("lqy_*/package.xml"):
+            directory = manifest.parent
+            name = ET.parse(manifest).findtext("name")
+            self.assertEqual(name, directory.name)
+            cmake = (directory / "CMakeLists.txt").read_text(encoding="utf-8")
+            self.assertIn(f"project({name})", cmake)
+            for xml in directory.glob("*.xml"):
+                for lib in ET.parse(xml).iter("library"):
+                    self.assertIn(xml.name, cmake)
+                    target = lib.get("path")
+                    self.assertIn(f"add_library({target} ", cmake.replace("${PROJECT_NAME}", name))
+
     def test_sentry_lidar_mount_relative_to_ground(self):
-        path = ROOT / "src/pb2025_robot_description/resource/xmacro/pb2025_sentry_robot.sdf.xmacro"
+        path = ROOT / "src/lqy_robot_description/resource/xmacro/lqy_sentry_robot.sdf.xmacro"
         model = ET.parse(path).getroot()
         chassis_height = float(next(item.get("value") for item in model.iter("xmacro_define_value")
                                     if item.get("name") == "chassis_height"))

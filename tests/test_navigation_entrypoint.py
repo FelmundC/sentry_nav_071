@@ -30,8 +30,8 @@ class NavigationEntrypointTest(unittest.TestCase):
         self.workspace = root / "workspace with spaces"
         self.commands = root / "commands"
         self.commands.mkdir()
-        for name in ("start_navigation.sh", "start_navigation_sim.sh", "config/navigation_targets.yaml", "tools/map_manifest.py",
-                     "src/pb2025_sentry_nav/pb2025_sentry_nav/scripts/rm071_command_nav.py"):
+        for name in ("start_navigation.sh", "start_navigation_sim.sh", "config/navigation_targets.yaml", "tools/map_manifest.py", "tools/sentry_session.sh",
+                     "src/lqy_sentry_nav/lqy_sentry_nav/scripts/rm071_command_nav.py"):
             target = self.workspace / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -78,6 +78,7 @@ class NavigationEntrypointTest(unittest.TestCase):
         self.capture.unlink(missing_ok=True)
         result = subprocess.run([BASH, bash_path(self.workspace / script), *args],
                                 env=self.env, capture_output=True, text=True, timeout=30)
+        self.stderr = result.stderr
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return self.capture.read_text(encoding="utf-8").splitlines() if self.capture.exists() else []
 
@@ -103,8 +104,21 @@ class NavigationEntrypointTest(unittest.TestCase):
         self.env["SENTRY_ROS_SETUP"] = bash_path(self.map_root / "missing.bash")
         self.assertEqual(self.run_navigation(expected=2), [])
 
+    def test_changed_map_reports_the_file_instead_of_requesting_remapping(self):
+        self.pcd_path.write_bytes(self.pcd_path.read_bytes()[:-1] + b"X")
+        self.run_navigation(expected=1)
+        self.assertIn("pcd was changed", self.stderr)
+        self.assertNotIn("Run ./start_mapping.sh", self.stderr)
+
+    def test_invalid_targets_report_the_configuration(self):
+        (self.workspace / "config/navigation_targets.yaml").write_text("targets: []", encoding="utf-8")
+        self.run_navigation(expected=2)
+        self.assertIn("navigation_targets.yaml", self.stderr)
+        self.assertIn("non-empty targets", self.stderr)
+        self.assertNotIn("Traceback", self.stderr)
+
     def test_shell_syntax_and_line_endings(self):
-        for name in ("start_mapping.sh", "start_navigation.sh", "start_navigation_sim.sh"):
+        for name in ("start_mapping.sh", "start_navigation.sh", "start_navigation_sim.sh", "tools/sentry_session.sh"):
             with self.subTest(name=name):
                 source = ROOT / name
                 self.assertNotIn(b"\r\n", source.read_bytes())
@@ -124,6 +138,9 @@ class NavigationEntrypointTest(unittest.TestCase):
         self.env["SENTRY_SIM_DOMAIN_ID"] = "0"
         self.assertEqual(self.run_navigation(script="start_navigation_sim.sh", expected=2), [])
         self.env["SENTRY_SIM_DOMAIN_ID"] = "71"
+        self.env["ROS_DOMAIN_ID"] = "071"
+        self.assertEqual(self.run_navigation(script="start_navigation_sim.sh", expected=2), [])
+        self.env["ROS_DOMAIN_ID"] = "0"
         self.assertEqual(self.run_navigation("enable_mcu_status_nav:=True",
                                             script="start_navigation_sim.sh", expected=2), [])
 

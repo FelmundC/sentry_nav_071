@@ -1,12 +1,12 @@
 // Copyright 2026 Sentry Navigation Contributors
 // Licensed under the Apache License, Version 2.0.
-#include "pb_nav2_plugins/planners/clearance_grid.hpp"
+#include "lqy_nav2_plugins/planners/clearance_grid.hpp"
 #include <cassert>
 #include <chrono>
 #include <fstream>
 #include <iostream>
 
-using pb_nav2_plugins::ClearanceGrid;
+using lqy_nav2_plugins::ClearanceGrid;
 
 int main(int argc, char ** argv)
 {
@@ -95,7 +95,7 @@ int main(int argc, char ** argv)
   }
   assert(bend.ray({2.15, .60}, std::atan(1.), .45).distance < .45);
   for (double d : {0., .05, .20, 1.5}) {
-    const double v = pb_nav2_plugins::brakingSpeed(d, 1.2, .2);
+    const double v = lqy_nav2_plugins::brakingSpeed(d, 1.2, .2);
     assert(std::abs(.2 * v + v * v / 2.4 - d) < 1e-8);
   }
   std::cout << "Clearance, endpoint, cost, corner, stop checks passed\n";
