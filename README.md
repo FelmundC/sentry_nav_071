@@ -4,7 +4,7 @@
 
 **下位机每发一个编号，只执行一个目标。** `0` 回建图起点，`1` 去地图中心，`2` 去指定坐标，`-1` 取消。串口使用文本数字加换行。改点位看 [第 9 节](#9-实车导航与编号指令)，改车体半径、窄通道、刹车和重定位看 [第 13 节](#13-参数与环境变量)。首次使用先人工建图并保存 PGM/YAML/PCD，再启动仿真或实车导航。
 
-**从旧版更新**　三个入口已改名为 `./lqy_mapping.sh`、`./lqy_navigation.sh` 和 `./lqy_simulation.sh`。更新前请查看 [第 5.2 节的迁移表](#52-后续更新代码)。ROS 包名、节点名、话题、编号协议和已保存的地图格式沿用上一版。
+**目录已按功能重排**　从 [代码索引](#151-主要文件) 查找对应模块。三个入口仍为 `./lqy_mapping.sh`、`./lqy_navigation.sh` 和 `./lqy_simulation.sh`。旧工作区和已部署的 systemd 服务请先查看 [迁移说明](#52-后续更新代码)。ROS 包名、节点名、话题、编号协议和已保存的地图格式沿用上一版。
 
 ## 目录
 
@@ -93,7 +93,7 @@ git branch --show-current
 
 本文对应 `main` 分支。下文统一使用 `~/sentry_nav_071`，若克隆到了其他位置，替换相应路径。
 
-仓库已经包含 `small_gicp/` 源码和 Livox SDK 头文件、动态库，不需要再次克隆这两个依赖，也不需要执行子模块下载。建图产生的 PGM、YAML 和 PCD 不随代码仓库分发。
+仓库已经包含 `third_party/small_gicp/` 源码和 Livox SDK 头文件、动态库，不需要再次克隆这两个依赖，也不需要执行子模块下载。建图产生的 PGM、YAML 和 PCD 不随代码仓库分发。
 
 ## 4. 安装依赖
 
@@ -151,7 +151,7 @@ source install/setup.bash
 ./lqy_mapping.sh --check
 ```
 
-`--base-paths src` 将 ROS 包的发现范围限定在 `src/`。工作区根目录的 `small_gicp/` 由重定位包的 CMake 自动引入，不需要单独运行一次 colcon 或安装其 Python 绑定。
+`--base-paths src` 将 ROS 包的发现范围限定在 `src/`。`third_party/small_gicp/` 由重定位包的 CMake 自动引入，不需要单独运行一次 colcon 或安装其 Python 绑定。
 
 如果编译时内存不足，可用串行执行和较低的单包编译并发重试：
 
@@ -162,7 +162,15 @@ MAKEFLAGS="-j2 -l2" CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --base-paths src \
 
 ### 5.2 后续更新代码
 
-**首次使用新文件名时**，先正常退出旧会话，保留 `~/sentry_maps` 和自行修改的配置。用未加载旧工作区的终端，在干净的工作区按 5.1 完整编译一次。旧的 `build/` 和 `install/` 可能保留指向旧文件的符号链接。后续日常更新可用本节末尾的命令。
+**从旧目录升级**时，先正常退出旧会话，保留 `~/sentry_maps` 和自行修改的配置。源码位置已变，旧的 `build/` 和 `install/` 可能仍引用原路径。建议在干净的工作区用未加载旧环境的终端按 [第 5.1 节](#51-首次编译) 完整编译一次。日常更新使用本节末尾的命令。
+
+本次保留三个根目录启动脚本、目标表、ROS 包名和已安装节点的可执行文件名。自定义脚本和部署配置按以下位置更新。
+
+- 启动与任务代码移到 [src/application/](src/application/)。11 份参数源文件按功能放在 [config/params/](src/application/lqy_nav_bringup/config/params/)，见 [参数索引](#133-参数文件索引)。
+- 地图工具移到 [tools/mapping/](tools/mapping/)，共享的 Shell 环境脚本移到 [tools/runtime/](tools/runtime/)。地图数据仍由 `SENTRY_MAP_ROOT` 指定。
+- 如果装过 systemd 服务，把现有单元的 `ExecStartPre` 更新为 `/bin/bash <仓库绝对路径>/deploy/systemd/lqy_boot_check.sh`，按实际路径替换占位符，执行 `sudo systemctl daemon-reload`。保留本机用户、串口和显示设置，避免同时启用两份服务。
+
+从更早的文件命名版本迁移时，按下表核对快捷方式和自定义启动脚本。
 
 | 用途 | 旧文件 | 新文件 |
 | --- | --- | --- |
@@ -170,21 +178,21 @@ MAKEFLAGS="-j2 -l2" CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --base-paths src \
 | 实车导航 | `start_navigation.sh` | [lqy_navigation.sh](lqy_navigation.sh) |
 | 导航仿真 | `start_navigation_sim.sh` | [lqy_simulation.sh](lqy_simulation.sh) |
 | 下位机编号和坐标 | `config/navigation_targets.yaml` | [config/lqy_targets.yaml](config/lqy_targets.yaml) |
-| 建图与实车 launch | `rm_navigation_reality_launch.py` | [lqy_hardware.launch.py](src/lqy_sentry_nav/lqy_nav_bringup/launch/lqy_hardware.launch.py) |
-| 仿真 launch | `map_simulation_launch.py` | [lqy_simulation.launch.py](src/lqy_sentry_nav/lqy_nav_bringup/launch/lqy_simulation.launch.py) |
+| 建图与实车 launch | `rm_navigation_reality_launch.py` | [lqy_hardware.launch.py](src/application/lqy_nav_bringup/launch/lqy_hardware.launch.py) |
+| 仿真 launch | `map_simulation_launch.py` | [lqy_simulation.launch.py](src/application/lqy_nav_bringup/launch/lqy_simulation.launch.py) |
 | 自启服务模板 | `sentry-navigation.service` | [lqy_navigation.service](deploy/systemd/lqy_navigation.service) |
 
-旧入口没有保留别名。请同步修改快捷方式、自定义启动脚本和指向旧文件的 `SENTRY_TARGET_CONFIG`。已部署 systemd 的机器应更新原服务的 `ExecStartPre` 和 `ExecStart` 路径并执行 `sudo systemctl daemon-reload`，只保留一个自启服务。自定义完整参数文件还需更新 MID-360 配置和行为树路径，见 [第 13.3 节](#133-参数文件索引)。
+旧入口没有保留别名。使用 `SENTRY_TARGET_CONFIG` 的机器请同步更新目标表路径。自定义完整参数文件还需核对 MID-360 配置和行为树路径，见 [第 13.3 节](#133-参数文件索引)。
 
 如果从更早版本迁移，按下表核对自定义 launch 和配置中的 ROS 包名和插件。
 
 | ROS 包 | 用途 | 修改位置 |
 | --- | --- | --- |
-| `lqy_nav_bringup` | 实车、仿真与参数装配 | [launch](src/lqy_sentry_nav/lqy_nav_bringup/launch)、[分项参数](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params) |
-| `lqy_sentry_nav` | 编号任务、串口桥、初始定位与地图记录 | [scripts](src/lqy_sentry_nav/lqy_sentry_nav/scripts) |
-| `lqy_nav2_plugins` | 规划、代价地图和恢复行为 | [插件注册与源码](src/lqy_sentry_nav/lqy_nav2_plugins) |
-| `lqy_omni_pid_pursuit_controller` | 全向底盘跟踪控制 | [控制器](src/lqy_sentry_nav/lqy_omni_pid_pursuit_controller) |
-| `lqy_robot_description` | 车体模型与雷达安装位置 | [模型](src/lqy_robot_description) |
+| `lqy_nav_bringup` | 实车、仿真与参数装配 | [launch](src/application/lqy_nav_bringup/launch)、[分项参数](src/application/lqy_nav_bringup/config/params) |
+| `lqy_sentry_nav` | 编号任务、串口桥、初始定位与地图记录 | [scripts](src/application/lqy_sentry_nav/scripts) |
+| `lqy_nav2_plugins` | 规划、代价地图和恢复行为 | [插件注册与源码](src/navigation/lqy_nav2_plugins) |
+| `lqy_omni_pid_pursuit_controller` | 全向底盘跟踪控制 | [控制器](src/navigation/lqy_omni_pid_pursuit_controller) |
+| `lqy_robot_description` | 车体模型与雷达安装位置 | [模型](src/robot/lqy_robot_description) |
 
 完成此次迁移之后，日常更新前正常退出正在运行的会话，再执行以下命令。
 
@@ -215,7 +223,7 @@ source install/setup.bash
 
 ### 6.1 MID-360 网络
 
-当前配置文件为 [lqy_mid360.json](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/lqy_mid360.json)：
+当前配置文件为 [lqy_mid360.json](src/application/lqy_nav_bringup/config/reality/lqy_mid360.json)：
 
 | 项目 | 当前值 |
 | --- | --- |
@@ -243,7 +251,7 @@ sudo ip link set "$LIDAR_IFACE" up
 
 ### 6.2 雷达安装外参
 
-当前机器人模型 [lqy_sentry_robot.sdf.xmacro](src/lqy_robot_description/resource/xmacro/lqy_sentry_robot.sdf.xmacro) 使用：
+当前机器人模型 [lqy_sentry_robot.sdf.xmacro](src/robot/lqy_robot_description/resource/xmacro/lqy_sentry_robot.sdf.xmacro) 使用：
 
 | 项目 | 当前值 |
 | --- | --- |
@@ -356,7 +364,7 @@ The next navigation or simulation start will use this validated map.
 | `map.pcd` | 三维点云地图，实车重定位使用 |
 | `latest.json` | 最近一次成功保存并校验的地图记录，含路径、大小和 SHA-256 |
 
-二维地图记录节点在退出时保存缓存的 PGM/YAML，Point-LIO 在退出时保存 PCD。会话管理程序等待 ROS launch 退出后再检查文件，只有完整性检查通过才更新 `latest.json`；保存失败时保留前一次有效记录。检查包括可读取的地图及有效自由栅格、二进制 PCD 的字段与数据长度、至少 1000 个点等；文件完整不代表地图几何质量合格。
+二维地图记录节点在退出时保存缓存的 PGM/YAML，Point-LIO 在退出时保存 PCD。只有建图进程正常结束或响应用户的停止请求退出，且地图文件校验通过，才更新 `latest.json`。若退出时报错，即使生成了文件也继续使用上一次选中的地图。检查包括可读取的地图及有效自由栅格、二进制 PCD 的字段与数据长度、至少 1000 个点等；文件完整不代表地图几何质量合格。
 
 实车导航和仿真脚本都读取这个记录，并再次校验文件。它们选择的是“最近一次完整保存并选中的地图”，不是简单按文件夹时间排序。仿真使用 PGM/YAML，但当前入口仍要求该次建图的 PCD 完整。
 
@@ -365,7 +373,7 @@ The next navigation or simulation start will use this validated map.
 ```bash
 cd ~/sentry_nav_071
 python3 -m json.tool "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json"
-python3 tools/lqy_map_manifest.py select --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json"
+python3 tools/mapping/lqy_map_manifest.py select --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json"
 ```
 
 第二条命令校验成功后依次输出 YAML、PCD 的绝对路径，失败则输出原因并返回非零状态。
@@ -387,7 +395,7 @@ export SENTRY_MAP_ROOT="$HOME/competition_maps"
 
 ```bash
 cd ~/sentry_nav_071
-python3 tools/lqy_map_manifest.py record \
+python3 tools/mapping/lqy_map_manifest.py record \
   --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json" \
   --map "$HOME/sentry_maps/map_实际历史目录/map.yaml" \
   --pcd "$HOME/sentry_maps/map_实际历史目录/map.pcd"
@@ -417,7 +425,7 @@ python3 tools/lqy_map_manifest.py record \
 
 ### 9.2 改坐标、加编号和补录起点
 
-直接修改根目录的 [config/lqy_targets.yaml](config/lqy_targets.yaml)，重启导航生效，无需重新编译。键为不加引号的非负整数，坐标用 `map` 系的米。下例末行演示新增 3 号点。
+直接修改根目录的 [config/lqy_targets.yaml](config/lqy_targets.yaml)，重启导航生效，无需重新编译。编号为不加引号的非负整数，坐标用 `map` 系的米。每个编号只能出现一次，重复时启动脚本会指出编号与行号并退出。下例末行演示新增 3 号点。
 
 ```yaml
 targets:
@@ -432,15 +440,15 @@ targets:
 新建图时先让车停在起点，看到 `Mapping start captured in odom` 后再移动车辆。保存时将首个车心位置换算成 `map.yaml` 的 `mapping_start.position`。它与本次开机位置和 YAML 的 `origin` 含义不同。旧图缺少该字段时，指令 0 会报告 `missing_home`，其他目标仍可使用。下面的 `X`、`Y` 必须替换成核实过的实数。停止导航后运行，工具会同步更新地图清单。
 
 ```bash
-python3 tools/lqy_map_manifest.py set-start --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json" --x X --y Y
+python3 tools/mapping/lqy_map_manifest.py set-start --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json" --x X --y Y
 ```
 
 可以在启动前查看解析后的每个目标。输出中 `null` 表示缺少建图起点。
 
 ```bash
-selected="$(python3 tools/lqy_map_manifest.py select --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json")"
+selected="$(python3 tools/mapping/lqy_map_manifest.py select --manifest "${SENTRY_MAP_ROOT:-$HOME/sentry_maps}/latest.json")"
 mapfile -t files <<< "$selected"
-python3 src/lqy_sentry_nav/lqy_sentry_nav/scripts/lqy_command_router.py \
+python3 src/application/lqy_sentry_nav/scripts/navigation/lqy_command_router.py \
   --config "${SENTRY_TARGET_CONFIG:-$PWD/config/lqy_targets.yaml}" --map-yaml "${files[0]}" --check
 ```
 
@@ -479,7 +487,7 @@ ros2 topic echo /command_nav/status --qos-durability transient_local
 
 因定位等条件暂时丢失而取消时，只有 Nav2 确认取消才会重新调度原目标。若取消过程中先收到到达或失败结果，保留实际结果，持续发送同一编号不会重跑。
 
-编号和动作切换代码在 [lqy_command_router.py](src/lqy_sentry_nav/lqy_sentry_nav/scripts/lqy_command_router.py)。新增普通目标只改 YAML。规划频率和重试次数在 [lqy_command.xml](src/lqy_sentry_nav/lqy_nav_bringup/behavior_trees/lqy_command.xml)，当前每秒重规划 3 次，失败后每隔 300 ms 最多重试 3 次。
+编号和动作切换代码在 [lqy_command_router.py](src/application/lqy_sentry_nav/scripts/navigation/lqy_command_router.py)。新增普通目标只改 YAML。规划频率和重试次数在 [lqy_command.xml](src/application/lqy_nav_bringup/behavior_trees/lqy_command.xml)，当前每秒重规划 3 次，失败后每隔 300 ms 最多重试 3 次。
 
 ## 10. 使用现场地图进行导航仿真
 
@@ -575,13 +583,13 @@ pkill -INT -x rviz2
 查看本项目启动进程：
 
 ```bash
-pgrep -af 'tools/lqy_mapping_session[.]py|ros2 launch lqy_nav_bringup'
+pgrep -af 'tools/mapping/lqy_mapping_session[.]py|ros2 launch lqy_nav_bringup'
 ```
 
 一条命令向建图会话管理程序、实车 launch 和仿真 launch 发送正常中断请求：
 
 ```bash
-pkill -INT -f -- 'tools/lqy_mapping_session[.]py|ros2 launch lqy_nav_bringup (lqy_hardware[.]launch[.]py|lqy_simulation[.]launch[.]py)'
+pkill -INT -f -- 'tools/mapping/lqy_mapping_session[.]py|ros2 launch lqy_nav_bringup (lqy_hardware[.]launch[.]py|lqy_simulation[.]launch[.]py)'
 ```
 
 该命令会影响当前用户下匹配这些入口的所有会话。没有匹配进程时，`pkill` 返回 1；匹配成功只表示信号已发出，还需等待节点关闭和地图保存，再检查进程。它不清理其他项目或其他方式单独启动的节点。
@@ -640,7 +648,9 @@ SENTRY_AUTO_EXPLORE=False ./lqy_mapping.sh
 
 ### 13.2 常用 launch 参数
 
-建图和实车导航入口允许在命令末尾传入未被入口保护的 `name:=value` 参数，例如：
+根目录脚本会自动传入地图路径。如果直接运行 `ros2 launch lqy_nav_bringup lqy_hardware.launch.py`，必须指定 `map:=<YAML绝对路径>` 和 `prior_pcd_file:=<PCD绝对路径>`。建图时两者为输出路径，导航时为同一次建图的输入路径。已移除原来按 `world` 拼接的默认路径，仓库不附带比赛地图。
+
+以下命令演示如何从根目录脚本传入其他 launch 参数。
 
 ```bash
 ./lqy_mapping.sh use_rviz:=False
@@ -675,21 +685,21 @@ ros2 launch lqy_nav_bringup lqy_simulation.launch.py --show-args
 
 ### 13.3 参数文件索引
 
-在 [config/reality/params/](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/) 按功能修改参数。每个文件开头都写明用途。建图、实车导航和仿真共用这套基础配置。
+在 [config/params/](src/application/lqy_nav_bringup/config/params/) 按功能修改参数。每个文件开头都写明用途。建图、实车导航和仿真共用这套基础配置。
 
 | 文件 | 主要用途 | ROS 节点 |
 | --- | --- | --- |
-| [`lqy_lidar_odometry.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_lidar_odometry.yaml) | 雷达与里程计 | `livox_ros_driver2`、`point_lio`、`loam_interface`、`sensor_scan_generation` |
-| [`lqy_terrain.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_terrain.yaml) | 地形与障碍提取 | `terrain_analysis`、`terrain_analysis_ext` |
-| [`lqy_mapping.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_mapping.yaml) | 二维建图与地图读写 | `pointcloud_to_laserscan`、`slam_toolbox`、`map_server`、`map_saver` |
-| [`lqy_initial_pose.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_initial_pose.yaml) | PGM 初始定位 | `rm071_pgm_initial_pose` |
-| [`lqy_gicp.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_gicp.yaml) | 三维点云重定位 | `small_gicp_relocalization` |
-| [`lqy_costmaps.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_costmaps.yaml) | 局部与全局代价地图 | `local_costmap`、`global_costmap` |
-| [`lqy_planner.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_planner.yaml) | 全局路径规划与路径平滑 | `planner_server`、`smoother_server` |
-| [`lqy_controller.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_controller.yaml) | 局部跟踪与到点判断 | `controller_server` |
-| [`lqy_velocity.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_velocity.yaml) | 底盘速度输出 | `fake_vel_transform`、`velocity_smoother` |
-| [`lqy_behaviors.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_behaviors.yaml) | 导航行为与恢复 | `bt_navigator`、`behavior_server`、`waypoint_follower` |
-| [`lqy_teleop.yaml`](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_teleop.yaml) | 手柄遥控 | `lqy_teleop_twist_joy_node` |
+| [`lqy_lidar_odometry.yaml`](src/application/lqy_nav_bringup/config/params/perception/lqy_lidar_odometry.yaml) | 雷达与里程计 | `livox_ros_driver2`、`point_lio`、`loam_interface`、`sensor_scan_generation` |
+| [`lqy_terrain.yaml`](src/application/lqy_nav_bringup/config/params/perception/lqy_terrain.yaml) | 地形与障碍提取 | `terrain_analysis`、`terrain_analysis_ext` |
+| [`lqy_mapping.yaml`](src/application/lqy_nav_bringup/config/params/mapping/lqy_mapping.yaml) | 二维建图与地图读写 | `pointcloud_to_laserscan`、`slam_toolbox`、`map_server`、`map_saver` |
+| [`lqy_initial_pose.yaml`](src/application/lqy_nav_bringup/config/params/localization/lqy_initial_pose.yaml) | PGM 初始定位 | `rm071_pgm_initial_pose` |
+| [`lqy_gicp.yaml`](src/application/lqy_nav_bringup/config/params/localization/lqy_gicp.yaml) | 三维点云重定位 | `small_gicp_relocalization` |
+| [`lqy_costmaps.yaml`](src/application/lqy_nav_bringup/config/params/navigation/lqy_costmaps.yaml) | 局部与全局代价地图 | `local_costmap`、`global_costmap` |
+| [`lqy_planner.yaml`](src/application/lqy_nav_bringup/config/params/navigation/lqy_planner.yaml) | 全局路径规划与路径平滑 | `planner_server`、`smoother_server` |
+| [`lqy_controller.yaml`](src/application/lqy_nav_bringup/config/params/navigation/lqy_controller.yaml) | 局部跟踪与到点判断 | `controller_server` |
+| [`lqy_velocity.yaml`](src/application/lqy_nav_bringup/config/params/robot/lqy_velocity.yaml) | 底盘速度输出 | `fake_vel_transform`、`velocity_smoother` |
+| [`lqy_behaviors.yaml`](src/application/lqy_nav_bringup/config/params/navigation/lqy_behaviors.yaml) | 导航行为与恢复 | `bt_navigator`、`behavior_server`、`waypoint_follower` |
+| [`lqy_teleop.yaml`](src/application/lqy_nav_bringup/config/params/robot/lqy_teleop.yaml) | 手柄遥控 | `lqy_teleop_twist_joy_node` |
 
 **改完参数后**，已完成第 5 节首次编译的工作区只需重新编译启动包。即使用了 `--symlink-install`，也要执行这一步并重启对应的导航或建图进程。
 
@@ -703,14 +713,14 @@ source install/setup.bash
 less "$(ros2 pkg prefix --share lqy_nav_bringup)/config/reality/nav2_params.yaml"
 ```
 
-构建时，[合并脚本](src/lqy_sentry_nav/lqy_nav_bringup/tools/lqy_compose_params.py) 按文件名字母顺序读取该目录下的 `*.yaml`。每个顶层节点完整放在一个文件中，重名会报出冲突文件。新增或删除文件后重新编译即可。旧路径 `config/reality/nav2_params.yaml` 只用于安装后的兼容入口，直接修改生成文件会在下次构建时被覆盖。
+构建时，[合并脚本](src/application/lqy_nav_bringup/tools/lqy_compose_params.py) 按相对路径排序，递归读取该目录下的 `*.yaml`。每个顶层节点完整放在一个文件中，重名会报出冲突文件。新增或删除文件后重新编译即可。旧路径 `config/reality/nav2_params.yaml` 只用于安装后的兼容入口，直接修改生成文件会在下次构建时被覆盖。
 
 以下配置独立加载，不会合并进基础参数。
 
 - [目标编号](config/lqy_targets.yaml) 对应下位机的目标命令，见第 9 节。
-- [仿真覆盖](src/lqy_sentry_nav/lqy_nav_bringup/config/simulation/lqy_simulation.yaml) 只在仿真时覆盖模拟扫描、代价地图观测源和速度话题。
-- [自主探索](src/lqy_sentry_nav/lqy_nav_bringup/config/common/lqy_exploration.yaml) 用于可选的探索模式。
-- [机器人模型](src/lqy_robot_description/params/lqy_robot_description.yaml) 设置关节和坐标变换的发布频率。雷达外参见第 6 节。
+- [仿真覆盖](src/application/lqy_nav_bringup/config/simulation/lqy_simulation.yaml) 只在仿真时覆盖模拟扫描、代价地图观测源和速度话题。
+- [自主探索](src/application/lqy_nav_bringup/config/common/lqy_exploration.yaml) 用于可选的探索模式。
+- [机器人模型](src/robot/lqy_robot_description/params/lqy_robot_description.yaml) 设置关节和坐标变换的发布频率。雷达外参见第 6 节。
 
 ### 13.4 车体、窄通道和速度
 
@@ -739,7 +749,7 @@ less "$(ros2 pkg prefix --share lqy_nav_bringup)/config/reality/nav2_params.yaml
 | `velocity_smoother.max_accel / max_decel` | 平移 `+0.8 / −1.2 m/s²` | 与刹车模型和底盘实测能力匹配。控制器与平滑器均为 20 Hz，串口下发 50 Hz |
 | `controller_server.failure_tolerance`、`progress_checker.required_movement_radius / movement_time_allowance` | `3 s`、`0.10 m / 25 s` | 控制短时失败和长时间无进展的判断 |
 
-在线调整 `FollowPath` 的平移与旋转 PID 增益会直接更新控制器。新目标会清除前一次的积分和微分历史。Nav2 下发的绝对限速或百分比限速会约束平移速度。要永久保留增益，请写到 [lqy_controller.yaml](src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/lqy_controller.yaml) 后重新生成参数。
+在线调整 `FollowPath` 的平移与旋转 PID 增益会直接更新控制器。新目标会清除前一次的积分和微分历史。Nav2 下发的绝对限速或百分比限速会约束平移速度。要永久保留增益，请写到 [lqy_controller.yaml](src/application/lqy_nav_bringup/config/params/navigation/lqy_controller.yaml) 后重新生成参数。
 
 **0.70 米通道示例**　圆形车体直径 0.60 m，居中每侧有 5 cm，扣除每侧 2 cm 净空后只剩 3 cm。默认直径 0.64 m 时每侧只剩 1 cm。条件为地图有效宽度严格大于 `2 × (外包圆半径 + 净空)`，且有连续可走的中心轨迹。矩形底盘只知道车宽时不能直接把半宽当外包圆半径。当前算法使用外包圆，不能保证长方形车靠固定朝向挤过小于外包圆直径的通道。
 
@@ -758,7 +768,7 @@ less "$(ros2 pkg prefix --share lqy_nav_bringup)/config/reality/nav2_params.yaml
 
 `enable_pgm_initial_pose:=False` 时需要在 RViz 手动给出实际初始位姿。下位机编号从 `nav_command_topic:=/app/nav_command` 接入。保持 `mcu_serial_read_mode:=line mcu_line_numeric_mode:=command`，现有二进制状态模式不会下发编号目标。串口速度超时默认 0.5 s，断线重试间隔 1 s，在 `lqy_serial_bridge.py` 的 `cmd_vel_timeout_sec / reconnect_interval_sec` 声明处修改。
 
-可选的 [systemd 模板](deploy/systemd/lqy_navigation.service) 只启动监听，不预设目标。使用前按机器修改 `User/Group`、工程路径、`HOME`、`ROS_DOMAIN_ID`、串口及显示会话的环境变量。启动前的 [检查脚本](tools/lqy_boot_check.sh) 使用 `xdpyinfo`，默认 `SENTRY_BOOT_WAIT_SEC=90`。无桌面模式需设 `SENTRY_USE_RVIZ=False` 并移除模板中等待桌面的 `ExecStartPre`。仓库不会自动安装该服务。
+可选的 [systemd 模板](deploy/systemd/lqy_navigation.service) 只启动监听，不预设目标。使用前按机器修改 `User/Group`、工程路径、`HOME`、`ROS_DOMAIN_ID`、串口及显示会话的环境变量。启动前的 [检查脚本](deploy/systemd/lqy_boot_check.sh) 默认等待最多 `SENTRY_BOOT_WAIT_SEC=90` 秒。无桌面模式在服务的 `[Service]` 下加 `Environment=SENTRY_USE_RVIZ=False` 即可跳过显示检查。串口由其他进程管理时加 `Environment=SENTRY_ENABLE_MCU_SERIAL=False`，此时不等待串口。可以保留 `ExecStartPre`。仓库不会自动安装该服务。
 
 新版删除了没有参与决策的 `coarse_direct_*` 四项以及 `coarse_max_translation_jump`、`coarse_max_yaw_jump_rad`。全局搜索通过初始多帧确认决定是否接受定位，连续跟踪的跳变限制仍由 `max_translation_jump` 和 `max_yaw_jump_rad` 控制。
 
@@ -850,6 +860,22 @@ journalctl -k -n 50 --no-pager
 
 ### 15.1 主要文件
 
+`src/` 按功能划分为七个目录。用 `colcon list --base-paths src` 可以查看工作区中的 ROS 包及其位置。
+
+| 目录 | 查找内容 |
+| --- | --- |
+| [application/](src/application/) | 启动、参数装配、编号任务、串口桥、地图记录 |
+| [navigation/](src/navigation/) | 全局规划、代价地图插件、恢复行为、全向 PID 跟踪 |
+| [localization/](src/localization/) | Point-LIO、里程计接口、small_gicp 点云重定位 |
+| [perception/](src/perception/) | Livox 驱动、点云转扫描、地形与障碍提取 |
+| [mapping/](src/mapping/) | 自主探索包及消息定义。人工建图入口与地图管理见 [tools/mapping/](tools/mapping/) |
+| [robot/](src/robot/) | 车体模型、速度变换、仿真模型资源和格式转换 |
+| [simulation/](src/simulation/) | Nav2 回环运动仿真器 |
+
+**从下位机指令追到运动控制**时，依次查看 [串口接收](src/application/lqy_sentry_nav/scripts/io/lqy_serial_bridge.py)、[编号与坐标](config/lqy_targets.yaml)、[目标切换](src/application/lqy_sentry_nav/scripts/navigation/lqy_command_router.py)、[规划插件](src/navigation/lqy_nav2_plugins/) 和 [全向控制器](src/navigation/lqy_omni_pid_pursuit_controller/)。节点源码在 [scripts/](src/application/lqy_sentry_nav/scripts/) 下分为 `io/`、`navigation/`、`mapping/` 和 `simulation/`。安装后仍在 `lib/lqy_sentry_nav/` 下按可执行文件名启动。
+
+#### 文件命名
+
 自有文件采用 `lqy_功能名`，功能名用小写英文和下划线。按功能查找时，可以从同名配置和启动文件开始，例如 `lqy_simulation.sh`、`lqy_simulation.launch.py`、`lqy_simulation.yaml` 和 `lqy_simulation.rviz`。
 
 | 文件类型 | 示例 |
@@ -870,21 +896,24 @@ ROS 节点名称与文件名分别管理。例如，`lqy_initial_pose.py` 仍以
 | `lqy_navigation.sh` | 自动选图并执行编号实车导航 |
 | `lqy_simulation.sh` | 自动选图并启动独立域的导航仿真 |
 | `config/lqy_targets.yaml` | 编号与目标的对应表 |
-| `src/lqy_sentry_nav/lqy_nav2_plugins/include/lqy_nav2_plugins/planners/lqy_clearance_grid.hpp` | 半格 A*、圆形扫掠检查和制动限速 |
-| `src/lqy_sentry_nav/lqy_omni_pid_pursuit_controller/src/lqy_omni_pid_pursuit_controller.cpp` | 全向跟踪、弯道前视与限速 |
-| `tools/lqy_session.sh` | 三种入口共用的环境加载和会话锁，实车与仿真还共用选图及参数检查 |
-| `tools/lqy_mapping_check.py` | 建图安装环境预检查 |
-| `tools/lqy_mapping_session.py` | 管理建图子进程、转发正常停止信号、等待保存 |
-| `tools/lqy_map_manifest.py` | 校验、登记和选择成套地图 |
-| `src/lqy_sentry_nav/lqy_nav_bringup/launch/` | 实车与仿真启动文件 |
-| `src/lqy_sentry_nav/lqy_nav_bringup/config/reality/params/` | 建图、重定位和导航的参数源文件，见第 13.3 节 |
-| `src/lqy_sentry_nav/lqy_nav_bringup/config/simulation/lqy_simulation.yaml` | 仿真覆盖参数 |
-| `src/lqy_sentry_nav/lqy_sentry_nav/scripts/` | 地图记录、编号任务、串口桥、初始位姿等辅助程序 |
-| `src/lqy_sentry_nav/small_gicp_relocalization/` | 修改后的重定位程序 |
-| `small_gicp/` | 固定版本的配准库，由重定位包一起编译 |
-| `src/nav2_loopback_sim/` | Nav2 运动学仿真器的 Humble 适配版本 |
-| `src/lqy_robot_description/` | 机器人与雷达安装模型 |
-| `tests/` | 不依赖运行中的机器人节点的回归检查 |
+| `src/navigation/lqy_nav2_plugins/include/lqy_nav2_plugins/planners/lqy_clearance_grid.hpp` | 半格 A*、圆形扫掠检查和制动限速 |
+| `src/navigation/lqy_omni_pid_pursuit_controller/src/lqy_omni_pid_pursuit_controller.cpp` | 全向跟踪、弯道前视与限速 |
+| `tools/runtime/lqy_session.sh` | 三种入口共用的环境加载和会话锁，实车与仿真还共用选图及参数检查 |
+| `tools/mapping/lqy_mapping_check.py` | 建图安装环境预检查 |
+| `tools/mapping/lqy_mapping_session.py` | 管理建图子进程、转发正常停止信号、等待保存 |
+| `tools/mapping/lqy_map_manifest.py` | 校验、登记和选择成套地图 |
+| `src/application/lqy_nav_bringup/launch/` | 实车与仿真启动文件 |
+| `src/application/lqy_nav_bringup/config/params/` | 建图、重定位和导航的参数源文件，见第 13.3 节 |
+| `src/application/lqy_nav_bringup/config/simulation/lqy_simulation.yaml` | 仿真覆盖参数 |
+| `src/application/lqy_sentry_nav/scripts/` | 地图记录、编号任务、串口桥、初始位姿等辅助程序 |
+| `src/localization/small_gicp_relocalization/` | 修改后的重定位程序 |
+| `third_party/small_gicp/` | 固定版本的配准库，由重定位包一起编译 |
+| `src/simulation/nav2_loopback_sim/` | Nav2 运动学仿真器的 Humble 适配版本 |
+| `src/robot/lqy_robot_description/` | 机器人与雷达安装模型 |
+| [deploy/systemd/](deploy/systemd/) | 自启服务模板和设备预检查脚本 |
+| [tests/python/](tests/python/) | Python 单元测试和 Shell 入口测试 |
+| [tests/cpp/](tests/cpp/) | 不依赖 ROS 的 C++ 算法及运动测试 |
+| [tests/ros/](tests/ros/) | 需要 ROS 环境的雷达坐标变换和地图读写测试 |
 
 ### 15.2 离线回归测试
 
@@ -900,17 +929,17 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 不依赖 ROS 的 C++17 测试可以单独编译。它们覆盖 0.70 m 通道、偏置入口、直角弯、过窄拒绝、障碍变化后的重规划、刹车函数和三维占用打分。
 
 ```bash
-g++ -std=c++17 -O2 -Isrc/lqy_sentry_nav/lqy_nav2_plugins/include \
-  tests/test_lqy_clearance_grid.cpp -o /tmp/sentry_clearance && /tmp/sentry_clearance
-g++ -std=c++17 -O2 -Isrc/lqy_sentry_nav/small_gicp_relocalization/include \
-  tests/test_lqy_occupancy_search.cpp -o /tmp/sentry_search && /tmp/sentry_search
-g++ -std=c++17 -O2 -Isrc/lqy_sentry_nav/lqy_nav2_plugins/include \
-  -Isrc/lqy_sentry_nav/lqy_omni_pid_pursuit_controller/include \
-  tests/test_lqy_narrow_motion.cpp src/lqy_sentry_nav/lqy_omni_pid_pursuit_controller/src/lqy_pid.cpp \
+g++ -std=c++17 -O2 -Isrc/navigation/lqy_nav2_plugins/include \
+  tests/cpp/test_lqy_clearance_grid.cpp -o /tmp/sentry_clearance && /tmp/sentry_clearance
+g++ -std=c++17 -O2 -Isrc/localization/small_gicp_relocalization/include \
+  tests/cpp/test_lqy_occupancy_search.cpp -o /tmp/sentry_search && /tmp/sentry_search
+g++ -std=c++17 -O2 -Isrc/navigation/lqy_nav2_plugins/include \
+  -Isrc/navigation/lqy_omni_pid_pursuit_controller/include \
+  tests/cpp/test_lqy_narrow_motion.cpp src/navigation/lqy_omni_pid_pursuit_controller/src/lqy_pid.cpp \
   -o /tmp/sentry_motion && /tmp/sentry_motion
 ```
 
-`narrow_motion_test` 使用理想定位和简化的 20 Hz 全向运动模型，测试两种外包圆直径、直道和直角弯、五个入口横向偏移。它调用实际规划、扫掠、前视点可达性和 PID 代码，不含实车打滑、定位噪声与 ROS 调度延迟。
+`test_lqy_narrow_motion.cpp` 使用理想定位和简化的 20 Hz 全向运动模型，测试两种外包圆直径、直道和直角弯、五个入口横向偏移。它调用实际规划、扫掠、前视点可达性和 PID 代码，不含实车打滑、定位噪声与 ROS 调度延迟。
 
 第 5 节编译完成后，运行 ROS 插件测试和第 10 节仿真，最后再核验现场定位和停车距离。
 
@@ -924,8 +953,8 @@ colcon test-result --verbose
 
 项目保留 Livox、Point-LIO、SLAM Toolbox、Nav2、全向控制、串口速度桥和修改后的重定位；云端、MQTT、摄像头、图像识别、视频流和 UWB 跟随不在这个比赛用工作区内。探索源码作为依赖保留，建图入口与 launch 的默认开关均关闭。
 
-`small_gicp/` 固定于原 MiniPC 使用的版本 `78f2e7a221720625eb95271ad9da21a04fb77f86`。仿真器来自 Nav2 `1.3.14`，上游提交 `58e4019eb149ed4387938d9cd13f38659b86f754`，来源与本地适配见 [仿真包说明](src/nav2_loopback_sim/README.md)。
+`third_party/small_gicp/` 固定于原 MiniPC 使用的版本 `78f2e7a221720625eb95271ad9da21a04fb77f86`。仿真器来自 Nav2 `1.3.14`，上游提交 `58e4019eb149ed4387938d9cd13f38659b86f754`，来源与本地适配见 [仿真包说明](src/simulation/nav2_loopback_sim/README.md)。
 
-各第三方代码和资源的版权、许可证保留在原目录，包括 [导航代码许可](src/lqy_sentry_nav/LICENSE)、[探索代码许可](src/m-explore/LICENSE)、[仿真代码许可](src/nav2_loopback_sim/LICENSE) 和 [small_gicp 许可](small_gicp/LICENSE)。
+代码和资源的许可文件包括 [导航代码许可](licenses/sentry_nav/LICENSE)、[探索代码许可](src/mapping/m-explore/LICENSE)、[仿真代码许可](src/simulation/nav2_loopback_sim/LICENSE) 和 [small_gicp 许可](third_party/small_gicp/LICENSE)。
 
 首次上车仍需逐项验证速度方向、串口超时停车、外参、足迹、制动距离、避障和重定位。软件检查或仿真通过不等于比赛场地的实车验证，实际底盘调试需保留独立可用的急停。

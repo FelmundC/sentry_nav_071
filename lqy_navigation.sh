@@ -23,7 +23,7 @@ for arg in "$@"; do
   esac
 done
 
-source "$WORKSPACE/tools/lqy_session.sh"
+source "$WORKSPACE/tools/runtime/lqy_session.sh"
 select_navigation_map
 echo "Navigation map: $MAP_YAML"
 echo "Navigation PCD: $MAP_PCD"

@@ -15,7 +15,7 @@ for arg in "$@"; do
     *) echo "Unsupported simulation option: $arg" >&2; exit 2 ;;
   esac
 done
-source "$WORKSPACE/tools/lqy_session.sh"
+source "$WORKSPACE/tools/runtime/lqy_session.sh"
 select_navigation_map
 simulation_domain="${SENTRY_SIM_DOMAIN_ID:-71}"
 if [[ ! "$simulation_domain" =~ ^[0-9]{1,3}$ ]] || (( 10#$simulation_domain > 232 )); then

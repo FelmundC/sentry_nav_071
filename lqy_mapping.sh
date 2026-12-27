@@ -23,9 +23,9 @@ for arg in "$@"; do
   esac
 done
 
-source "$WORKSPACE/tools/lqy_session.sh"
+source "$WORKSPACE/tools/runtime/lqy_session.sh"
 if (( check_only )); then
-  exec python3 "$WORKSPACE/tools/lqy_mapping_check.py" --map-root "$MAP_ROOT"
+  exec python3 "$WORKSPACE/tools/mapping/lqy_mapping_check.py" --map-root "$MAP_ROOT"
 fi
 
 lock_sentry_session
@@ -36,7 +36,7 @@ MAP_PCD="$SESSION/map.pcd"
 echo "Mapping session: $SESSION"
 echo "Press Ctrl+C once and wait for PGM/YAML and PCD to finish saving."
 
-exec python3 "$WORKSPACE/tools/lqy_mapping_session.py" \
+exec python3 "$WORKSPACE/tools/mapping/lqy_mapping_session.py" \
   --manifest "$MAP_ROOT/latest.json" --map "$MAP_YAML" --pcd "$MAP_PCD" -- \
   ros2 launch lqy_nav_bringup lqy_hardware.launch.py \
   mode:=mapping use_robot_state_pub:=True \
