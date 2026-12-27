@@ -1,4 +1,4 @@
-# Point-LIO 独立运行的 Velodyne 16 线 雷达示例。哨兵启动入口使用 bringup 的 lidar_odometry.yaml。
+# Point-LIO 独立运行的 Velodyne 16 线 雷达示例。哨兵启动入口使用 bringup 的 lqy_lidar_odometry.yaml。
 /**:
     ros__parameters:
         use_imu_as_input: False                             # Change to True to use IMU as input of Point-LIO

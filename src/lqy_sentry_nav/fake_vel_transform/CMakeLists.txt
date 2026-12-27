@@ -24,7 +24,7 @@ ament_auto_find_build_dependencies()
 ###########
 
 ament_auto_add_library(${PROJECT_NAME} SHARED
-  src/fake_vel_transform.cpp
+  src/lqy_velocity_transform.cpp
 )
 
 rclcpp_components_register_node(${PROJECT_NAME}

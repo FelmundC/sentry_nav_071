@@ -7,7 +7,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Regenerate even when a parameter file was added or removed since configuration.
 set(nav_params "${CMAKE_CURRENT_BINARY_DIR}/nav2_params.yaml")
 add_custom_target(compose_nav_params ALL
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/compose_nav_params.py"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/lqy_compose_params.py"
           "${CMAKE_CURRENT_SOURCE_DIR}/config/reality/params" "${nav_params}"
   BYPRODUCTS "${nav_params}"
   VERBATIM

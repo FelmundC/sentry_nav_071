@@ -5,14 +5,14 @@ find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
 
 install(PROGRAMS
-  scripts/rm071_explore_map_ready_starter.py
-  scripts/rm071_mcu_serial_receiver.py
-  scripts/rm071_map_recorder.py
-  scripts/rm071_command_nav.py
-  scripts/rm071_sim_startup.py
-  scripts/rm071_pgm_initial_pose.py
-  scripts/rm071_valid_map_filter.py
-  scripts/rm071_valid_scan_filter.py
+  scripts/lqy_exploration_start.py
+  scripts/lqy_serial_bridge.py
+  scripts/lqy_map_recorder.py
+  scripts/lqy_command_router.py
+  scripts/lqy_simulation_start.py
+  scripts/lqy_initial_pose.py
+  scripts/lqy_map_filter.py
+  scripts/lqy_scan_filter.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

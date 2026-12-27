@@ -39,10 +39,10 @@ cd ..
 
 ## Usage
 
-Use `./start_navigation.sh` from the workspace root for normal navigation. For isolated registration debugging with the robot model and `registered_scan` already available, run
+Use `./lqy_navigation.sh` from the workspace root for normal navigation. For isolated registration debugging with the robot model and `registered_scan` already available, run
 
 ```bash
-ros2 launch small_gicp_relocalization small_gicp_relocalization_launch.py prior_pcd_file:=/absolute/path/to/map.pcd
+ros2 launch small_gicp_relocalization lqy_gicp.launch.py prior_pcd_file:=/absolute/path/to/map.pcd
 ```
 
 The standalone node needs TF for `base_footprint`, `gimbal_yaw` and `front_mid360`. It waits for an initial pose and registration consensus before reporting localization readiness.

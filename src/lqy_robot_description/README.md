@@ -8,7 +8,7 @@
 
 当前机器人描述文件基于 [rmua19_standard_robot](https://github.com/robomaster-oss/rmoss_gz_resources/tree/humble/resource/models/rmua19_standard_robot) 进行二次编辑，保留了导航所需的激光雷达模型。本版本不包含相机模型。
 
-- [simulation_robot](./resource/xmacro/simulation_robot.sdf.xmacro)
+- [lqy_simulation_robot](./resource/xmacro/lqy_simulation_robot.sdf.xmacro)
 
     搭载激光雷达 rplidar_a2 和 Livox mid360，其中 mid360 倾斜侧放与 chassis 固连。
 
@@ -32,7 +32,7 @@
 #### Option1: 在 RViz 中可视化机器人
 
 ```bash
-ros2 launch lqy_robot_description robot_description_launch.py
+ros2 launch lqy_robot_description lqy_robot_description.launch.py
 ```
 
 #### Option2: Python API
@@ -71,7 +71,7 @@ robot_urdf_xml = urdf_generator.to_string()
 ```bash
 source install/setup.bash
 
-xmacro4sdf src/lqy_robot_description/resource/xmacro/simulation_robot.sdf.xmacro > src/lqy_robot_description/resource/xmacro/simulation_robot.sdf
+xmacro4sdf src/lqy_robot_description/resource/xmacro/lqy_simulation_robot.sdf.xmacro > src/lqy_robot_description/resource/xmacro/lqy_simulation_robot.sdf
 ```
 
 ## 3. Subscribed Topics
@@ -102,17 +102,17 @@ None.
 
     是否使用仿真时间。
 
-- `robot_name` (str, default: "simulation_robot")
+- `robot_name` (str, default: "lqy_simulation_robot")
 
     机器人 XMacro 描述文件的**名字（无需后缀）**。描述文件应位于 `package://lqy_robot_description/resource/xmacro` 目录下。
 
-- `robot_xmacro_file` (str, default: "[simulation_robot.sdf.xmacro](./resource/xmacro/simulation_robot.sdf.xmacro)")
+- `robot_xmacro_file` (str, default: "[lqy_simulation_robot.sdf.xmacro](./resource/xmacro/lqy_simulation_robot.sdf.xmacro)")
 
     机器人 XMacro 描述文件的**绝对路径**。本参数的优先级高于 `robot_name`，即若设置了 `robot_xmacro_file`，则 `robot_name` 参数无效。若未设置 `robot_xmacro_file`，则使用 `robot_name` 参数并自动补全路径作为 `robot_xmacro_file` 的值。
 
-- `params_file` (str, default: [robot_description.yaml](./params/robot_description.yaml))
+- `params_file` (str, default: [lqy_robot_description.yaml](./params/lqy_robot_description.yaml))
 
-- `rviz_config_file` (str, default: [visualize_robot.rviz](./rviz/visualize_robot.rviz))
+- `rviz_config_file` (str, default: [lqy_robot.rviz](./rviz/lqy_robot.rviz))
 
     RViz 配置文件路径。
 
