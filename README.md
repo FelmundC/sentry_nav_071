@@ -86,7 +86,7 @@ sudo apt install -y git
 
 ```bash
 cd ~
-git clone https://github.com/zzzAI999/sentry_nav_071.git
+git clone https://github.com/FelmundC/sentry_nav_071.git
 cd ~/sentry_nav_071
 git branch --show-current
 ```
